@@ -27,9 +27,10 @@
   let sel = null, buildMode = false, buildBlock = 'grass_block';
   // edição de pose: clicar nas partes do jogador; gizmo: 'move' ou 'rotate'
   let editing = false, editPart = null, gizmoMode = 'move';
-  const PART_NAMES = { head: 'Cabeça', body: 'Corpo', rArm: 'Braço direito', lArm: 'Braço esquerdo', rLeg: 'Perna direita', lLeg: 'Perna esquerda' };
+  const PART_NAMES = { head: 'Cabeça', body: 'Corpo', rArm: 'Braço direito', lArm: 'Braço esquerdo', rLeg: 'Perna direita', lLeg: 'Perna esquerda',
+    rfLeg: 'Pata da frente dir.', lfLeg: 'Pata da frente esq.', rhLeg: 'Pata de trás dir.', lhLeg: 'Pata de trás esq.', rWing: 'Asa direita', lWing: 'Asa esquerda' };
   // preferências que não entram no desfazer
-  const prefs = { snap: localStorage.getItem('thumbmaker.snap') !== '0' };
+  const prefs = { snap: localStorage.getItem('thumbmaker.snap') !== '0', item3d: localStorage.getItem('thumbmaker.item3d') !== '0' };
 
   const PARTS = ['head', 'body', 'rArm', 'lArm', 'rLeg', 'lLeg'];
   const POSES = {
@@ -58,6 +59,17 @@
   const t3 = () => ({ x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, scale: 1 });
   const mkPlayer = (skin = null, name = 'Wolf') => ({ ...base('player', name), ...t3(), skin, slim: skin ? false : DEFAULT_SLIM, hurt: false, pose: fullPose({}), held: { r: '', l: '' }, heldAngle: 0, heldScale: 0.85 });
   const mkStructure = (blocks, name = 'Construção') => ({ ...base('structure', name), ...t3(), blocks });
+  const mobDef = L => MOBS.D[L.mob] || MOBS.D.zombie;
+  function mobPose(id, extra = {}) {
+    const m = MOBS.D[id] || MOBS.D.zombie, o = {};
+    for (const k of m.posable) o[k] = (extra[k] || (m.pose && m.pose[k]) || [0, 0, 0]).slice();
+    return o;
+  }
+  const mkMob = id => ({ ...base('mob', MOBS.D[id].name), ...t3(), mob: id, hurt: false, pose: mobPose(id), held: { r: '', l: '' }, heldAngle: 0, heldScale: 0.85 });
+  const mkItem3D = id => ({ ...base('item3d', PX.item(id).name), ...t3(), item: id });
+  // partes que dá pra girar no "Editar pose"
+  const posableOf = L => L.type === 'player' ? PARTS : L.type === 'mob' ? mobDef(L).posable : [];
+  const canHold = L => L.type === 'player' || (L.type === 'mob' && !!mobDef(L).held);
   const mkItem = (sprite, name, img = null) => ({ ...base('item', name), x: W() / 2, y: H() / 2, size: Math.round(H() * 0.25), rot: 0, flip: false, sprite, img,
     glint: !!(sprite && PX.item(sprite) && PX.item(sprite).glint) });
   const TEXT_PRESETS = {
@@ -92,7 +104,7 @@
   };
 
   function fullPose(p) { const o = {}; for (const k of PARTS) o[k] = (p[k] || [0, 0, 0]).slice(); return o; }
-  const is3D = L => L && (L.type === 'player' || L.type === 'structure');
+  const is3D = L => !!L && (L.type === 'player' || L.type === 'structure' || L.type === 'mob' || L.type === 'item3d');
   const selLayer = () => S.layers.find(l => l.id === sel) || null;
 
   function defaultProject() {
@@ -121,7 +133,7 @@
     if (!e) {
       const img = new Image();
       e = { img, ok: false };
-      img.onload = () => { e.ok = true; markDirty(); refreshLayersSoon(); };
+      img.onload = () => { e.ok = true; bumpAssets(); refreshLayersSoon(); };
       img.src = S.assets[id];
       imgCache.set(id, e);
     }
@@ -135,13 +147,30 @@
       i.src = url;
     });
   }
-  function pickFile(accept) {
+  function pickFile(accept, multiple = false) {
     return new Promise(res => {
       const f = $('#filePick');
-      f.value = ''; f.accept = accept;
-      f.onchange = () => res(f.files[0] || null);
+      f.value = ''; f.accept = accept; f.multiple = multiple;
+      f.onchange = () => res(multiple ? [...f.files] : (f.files[0] || null));
       f.click();
     });
+  }
+  // texturas reais lidas do .jar do Minecraft da pessoa (ficam guardadas no navegador)
+  async function openJar() {
+    if (!JAR.supported()) { toast('Seu navegador não consegue abrir o .jar. Use o Chrome, Edge ou Firefox atualizados.'); return; }
+    const files = await pickFile('.jar,application/java-archive,application/zip', true);
+    if (!files || !files.length) return;
+    toast('Lendo as texturas do Minecraft…');
+    try {
+      const raw = await JAR.texturesFromJars(files, f => toast(`Lendo as texturas… ${Math.round(f * 100)}%`));
+      await useTextures(raw);
+      JAR.save(raw);
+      toast('Texturas do Minecraft carregadas! Ficam guardadas neste navegador.');
+    } catch (e) { toast(e.message || 'Não consegui ler esse arquivo.'); }
+  }
+  async function useTextures(raw) {
+    await PX.loadMC(raw);
+    R3.reset(); bumpAssets(); refreshAll();
   }
   const readDataURL = file => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
   const readText = file => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsText(file); });
@@ -168,7 +197,7 @@
     if (!e) {
       e = { canvas: DEFAULT_SKIN, ready: false };
       skinCache.set(id, e);
-      if (S.assets[id]) loadImage(S.assets[id]).then(img => { e.canvas = normalizeSkin(img); e.ready = true; markDirty(); refreshLayersSoon(); });
+      if (S.assets[id]) loadImage(S.assets[id]).then(img => { e.canvas = normalizeSkin(img); e.ready = true; bumpAssets(); refreshLayersSoon(); });
     }
     return e;
   }
@@ -211,32 +240,58 @@
     skinReady: L => getSkin(L.skin).ready,
     item: id => {
       const it = PX.item(id), c = it && PX.sprite(id);
-      return c ? { canvas: c, grip: it.grip || [c.width / 2, c.height / 2] } : null;
+      return c ? { canvas: c, grip: it.grip || [c.width / 2, c.height / 2], def: it } : null;
     },
   };
 
-  let raf = 0;
+  // Desenho: cada camada guarda a própria imagem pronta (com efeitos) e só redesenha quando algo
+  // dela muda. Mexer numa camada, ou passar o mouse no gizmo, não refaz as outras.
+  let raf = 0, rafOv = 0, assetGen = 0;
   function markDirty() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); }
+  function markOverlay() { if (!raf && !rafOv) rafOv = requestAnimationFrame(() => { rafOv = 0; drawOverlay(); }); }
+  // imagens, skins, fontes ou texturas que terminaram de carregar mudam o desenho sem mudar a camada
+  function bumpAssets() { assetGen++; markDirty(); }
+  const layerCache = new Map(); // id -> { key, src, fin, out }
+  const overlaps = (a, b) => !a || !b || !(a[2] < b[0] || b[2] < a[0] || a[3] < b[1] || b[3] < a[1]);
+  function layerImage(L, key, draw) {
+    let e = layerCache.get(L.id);
+    if (!e) layerCache.set(L.id, e = { key: null, src: PX.canvas(W(), H()), fin: PX.canvas(W(), H()), out: null });
+    if (e.key === key) return e.out;
+    sized(e.src); sized(e.fin);
+    draw(e.src);
+    e.out = (L.type === 'backdrop' || L.type === 'light') ? e.src : finish(e.src, L, e.fin);
+    e.key = key;
+    return e.out;
+  }
 
   function render() {
+    if (rafOv) { cancelAnimationFrame(rafOv); rafOv = 0; }
     R3.updateCamera(S.cam);
     ctx3d.light = S.light;
+    const tail = '|' + W() + 'x' + H() + '|' + assetGen;
+    // camadas 3D: cada uma só precisa da profundidade das outras que cruzam com ela na tela
+    const vis3d = S.layers.filter(l => l.visible && is3D(l)), box = new Map(), js = new Map();
+    for (const L of vis3d) { R3.prepare(L, ctx3d); box.set(L.id, R3.screenBox(L, W(), H())); js.set(L.id, JSON.stringify(L)); }
+    const scene = JSON.stringify([S.cam, S.light]) + tail;
     vctx.clearRect(0, 0, W(), H());
     for (const L of S.layers) {
       if (!L.visible) continue;
-      const c = lbuf(L.id);
-      drawContent(L, c);
-      if (L.type === 'backdrop') { vctx.globalAlpha = L.opacity; vctx.drawImage(c, 0, 0); vctx.globalAlpha = 1; }
-      else if (L.type === 'light') {
-        vctx.save(); vctx.globalAlpha = L.opacity; vctx.globalCompositeOperation = L.blend || 'screen';
-        vctx.drawImage(c, 0, 0); vctx.restore();
-      } else composite(vctx, c, L);
+      let out;
+      if (is3D(L)) {
+        const others = vis3d.filter(o => o !== L && overlaps(box.get(L.id), box.get(o.id)));
+        const key = scene + js.get(L.id) + others.map(o => js.get(o.id)).join('');
+        out = layerImage(L, key, c => R3.render(L, c, ctx3d, others));
+      } else out = layerImage(L, JSON.stringify(L) + tail, c => drawContent(L, c));
+      vctx.save();
+      vctx.globalAlpha = L.opacity;
+      if (L.type === 'light') vctx.globalCompositeOperation = L.blend || 'screen';
+      vctx.drawImage(out, 0, 0);
+      vctx.restore();
     }
     drawOverlay();
   }
 
   function drawContent(L, c) {
-    if (is3D(L)) return R3.render(L, c, ctx3d, S.layers.filter(o => o !== L && o.visible && is3D(o)));
     const g = c.getContext('2d');
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, c.width, c.height);
@@ -319,6 +374,15 @@
     g.globalCompositeOperation = 'source-over';
     return c;
   }
+  // aplica os efeitos da camada; sem efeito nenhum, usa a imagem como está (sem cópia)
+  function finish(src, L, fin) {
+    const fx = L.fx, a = fx.adj;
+    if (!fx.outline.on && !fx.glow.on && !fx.shadow.on && a.bright === 100 && a.contrast === 100 && a.sat === 100 && !(a.blur > 0)) return src;
+    const ctx = fin.getContext('2d');
+    ctx.clearRect(0, 0, fin.width, fin.height);
+    composite(ctx, src, L);
+    return fin;
+  }
   function composite(ctx, src, L) {
     const fx = L.fx, a = fx.adj;
     let shape = src;
@@ -342,10 +406,9 @@
       shape = c;
     }
     ctx.save();
-    ctx.globalAlpha = L.opacity;
     if (fx.shadow.on) {
       const s = silhouette(shape, fx.shadow.color, 'sh');
-      ctx.save(); ctx.globalAlpha = L.opacity * fx.shadow.alpha;
+      ctx.save(); ctx.globalAlpha = fx.shadow.alpha;
       if (fx.shadow.blur > 0) ctx.filter = `blur(${fx.shadow.blur}px)`;
       ctx.drawImage(s, fx.shadow.x, fx.shadow.y); ctx.restore();
     }
@@ -430,7 +493,7 @@
     const f = fontStr(L);
     if (document.fonts && !document.fonts.check(f) && !fontWait.has(f)) {
       fontWait.add(f);
-      document.fonts.load(f).then(() => markDirty());
+      document.fonts.load(f).then(() => bumpAssets());
     }
   }
   function textMetrics(L) {
@@ -558,10 +621,11 @@
     const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
     return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
   }
+  const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches; // dedo: alvos maiores
   function hitGizmo(g, p) {
-    const k = docPerCss(), tol = 10 * k;
+    const k = docPerCss(), tol = (coarse ? 20 : 10) * k;
     if (g.mode === 'move') {
-      if (Math.abs(p.x - g.c.x) <= 11 * k && Math.abs(p.y - g.c.y) <= 11 * k) return { type: 'free' };
+      if (Math.abs(p.x - g.c.x) <= (coarse ? 18 : 11) * k && Math.abs(p.y - g.c.y) <= (coarse ? 18 : 11) * k) return { type: 'free' };
       let best = null;
       for (const ax of ['x', 'y', 'z']) {
         const d = segDist(p, g.c, g.arrows[ax].end);
@@ -634,24 +698,29 @@
       } else if (is3D(L)) {
         fb.append(b('✥ Mover', () => setGizmo('move'), gizmoMode === 'move' ? 'on' : '', 'Setas para mover (W)'),
           b('⟳ Girar', () => setGizmo('rotate'), gizmoMode === 'rotate' ? 'on' : '', 'Anéis para girar (E)'), sep());
-        if (L.type === 'player') fb.append(b('✎ Editar pose', enterEdit, 'primary', 'Clique nos braços, pernas e cabeça para girar cada um (P)'));
-        else fb.append(b(buildMode ? '▦ Construindo' : '▦ Construir', () => { buildMode = !buildMode; refreshInspector(); markDirty(); }, buildMode ? 'on' : '', 'Colocar e tirar blocos clicando (B)'));
-        fb.append(sep(), b('⚙', () => setRight(true, 'props'), '', 'Ajustes (A)'), b('⧉', () => duplicate(L.id), '', 'Duplicar (Ctrl+D)'), b('🗑', () => removeLayer(L.id), '', 'Apagar (Del)'));
+        if (posableOf(L).length) fb.append(b('✎ Editar pose', enterEdit, 'primary', 'Clique nas partes do corpo para girar cada uma (P)'), sep());
+        else if (L.type === 'structure') fb.append(b(buildMode ? '▦ Construindo' : '▦ Construir', () => { buildMode = !buildMode; refreshInspector(); markDirty(); }, buildMode ? 'on' : '', 'Colocar e tirar blocos clicando (B)'), sep());
+        fb.append(b('⚙', () => setRight(true, 'props'), '', 'Ajustes (A)'), b('⧉', () => duplicate(L.id), '', 'Duplicar (Ctrl+D)'), b('🗑', () => removeLayer(L.id), '', 'Apagar (Del)'));
       } else {
         fb.append(b('⚙ Ajustes', () => setRight(true, 'props')), b('⧉ Duplicar', () => duplicate(L.id)), b('🗑 Apagar', () => removeLayer(L.id)));
       }
     }
     fb.hidden = false;
-    const k = 1 / docPerCss(), st = $('#stage').getBoundingClientRect();
+    // a barra pode sair do palco (ex.: Shorts no celular), mas nunca da área visível em volta dele
+    const k = 1 / docPerCss(), st = $('#stage').getBoundingClientRect(), wr = $('#stageWrap').getBoundingClientRect();
+    fb.style.maxWidth = Math.max(120, wr.width - 12) + 'px';
     const fw = fb.offsetWidth, fh = fb.offsetHeight;
+    const minX = wr.left - st.left + 6, maxX = wr.right - st.left - fw - 6;
+    const minY = wr.top - st.top + 6, maxY = wr.bottom - st.top - fh - 6;
     let x = (box[0] + box[2]) / 2 * k - fw / 2, y = box[1] * k - fh - 12;
-    if (y < 6) y = Math.min(box[3] * k + 12, st.height - fh - 6);
-    x = Math.max(6, Math.min(st.width - fw - 6, x));
+    if (y < minY) y = box[3] * k + 12;
+    y = Math.max(minY, Math.min(maxY, y));
+    x = Math.max(minX, Math.min(maxX, x));
     fb.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
   }
   function setGizmo(m) { gizmoMode = m; markDirty(); }
   function enterEdit() {
-    const L = selLayer(); if (!L || L.type !== 'player') return;
+    const L = selLayer(); if (!L || !posableOf(L).length) return;
     editing = true; editPart = null; buildMode = false;
     setRight(true, 'props'); // os controles da parte e o item na mão ficam no painel de ajustes
     refreshInspector(); markDirty();
@@ -663,10 +732,15 @@
     view.width = overlay.width = W(); view.height = overlay.height = H();
     R3.resize(W(), H());
     $('#docSize').value = W() + 'x' + H();
+    for (const b of document.querySelectorAll('[data-format]')) b.classList.toggle('on', b.dataset.format === (H() > W() ? 'tall' : W() === H() ? 'square' : 'wide'));
     fitStage(); markDirty();
   }
   function setDocSize(w, h) {
     const kx = w / W(), ky = h / H(), k = Math.min(kx, ky);
+    // deitado <-> em pé (Shorts): afasta/aproxima a câmera e centraliza, pra cena continuar cabendo
+    const wasTall = H() > W(), tall = h > w;
+    if (tall && !wasTall) { S.cam.dist = +(S.cam.dist * 1.6).toFixed(2); S.cam.tx = +(S.cam.tx * 0.25).toFixed(2); }
+    if (!tall && wasTall) { S.cam.dist = +(S.cam.dist / 1.6).toFixed(2); }
     for (const L of S.layers) {
       if (L.type === 'text' || L.type === 'item' || L.type === 'image') {
         L.x *= kx; L.y *= ky;
@@ -677,8 +751,8 @@
     applyDocSize(); commit();
   }
   function fitStage() {
-    const wrap = $('#stageWrap').getBoundingClientRect();
-    const k = Math.min((wrap.width - 40) / W(), (wrap.height - 70) / H());
+    const wrap = $('#stageWrap').getBoundingClientRect(), small = wrap.width < 700;
+    const k = Math.max(0.01, Math.min((wrap.width - (small ? 16 : 40)) / W(), (wrap.height - (small ? 16 : 70)) / H()));
     $('#stage').style.width = Math.floor(W() * k) + 'px';
     $('#stage').style.height = Math.floor(H() * k) + 'px';
   }
@@ -723,7 +797,11 @@
     S.doc = o.doc || { w: 1280, h: 720 }; S.cam = Object.assign(defaultCam(), o.cam || {});
     S.light = Object.assign(defaultLight(), o.light || {});
     S.layers = o.layers || []; S.assets = o.assets || {};
-    for (const L of S.layers) { L.fx = Object.assign(defaultFx(), L.fx || {}); if (L.type === 'player') L.pose = fullPose(L.pose || {}); }
+    for (const L of S.layers) {
+      L.fx = Object.assign(defaultFx(), L.fx || {});
+      if (L.type === 'player') L.pose = fullPose(L.pose || {});
+      if (L.type === 'mob') { if (!MOBS.D[L.mob]) L.mob = 'zombie'; L.pose = mobPose(L.mob, L.pose || {}); L.held = L.held || { r: '', l: '' }; }
+    }
     sel = null; buildMode = false;
   }
 
@@ -738,7 +816,7 @@
   function removeLayer(id) {
     const i = S.layers.findIndex(l => l.id === id); if (i < 0) return;
     S.layers.splice(i, 1);
-    R3.drop(id); layerBufs.delete(id);
+    R3.drop(id); layerCache.delete(id);
     if (sel === id) { sel = null; buildMode = false; }
     changed(true);
   }
@@ -845,9 +923,43 @@
   }
 
   let drag = null;
+  // dois dedos na tela: pinça = zoom, arrastar = mover a câmera
+  const touches = new Map();
+  let pinch = null;
+  const touchInfo = () => { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  function touchDown(e) {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size !== 2) return false;
+    // o 2º dedo cancela o que o 1º estava fazendo (se mexeu em algo, guarda no histórico)
+    if (drag && drag.moved && drag.L) commit();
+    drag = null; gzActive = null;
+    const t = touchInfo();
+    pinch = { d0: Math.max(1, t.d), dist0: S.cam.dist, x: t.x, y: t.y };
+    return true;
+  }
+  function touchMove(e) {
+    if (!touches.has(e.pointerId)) return false;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!pinch || touches.size < 2) return false;
+    const t = touchInfo();
+    S.cam.dist = Math.max(1, Math.min(40, pinch.dist0 * pinch.d0 / Math.max(1, t.d)));
+    const { r, u } = R3.cameraBasis(), k = S.cam.dist * 0.0018, dx = t.x - pinch.x, dy = t.y - pinch.y;
+    S.cam.tx += (-r.x * dx + u.x * dy) * k; S.cam.ty += (-r.y * dx + u.y * dy) * k; S.cam.tz += (-r.z * dx + u.z * dy) * k;
+    pinch.x = t.x; pinch.y = t.y;
+    markDirty();
+    return true;
+  }
+  function touchUp(e) {
+    touches.delete(e.pointerId);
+    if (pinch && touches.size < 2) { pinch = null; saveSoon(); return true; }
+    return false;
+  }
+  overlay.addEventListener('pointercancel', e => { touchUp(e); drag = null; });
   overlay.addEventListener('contextmenu', e => e.preventDefault());
   overlay.addEventListener('pointerdown', e => {
     overlay.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch' && touchDown(e)) return;
+    if (pinch) return;
     const p = docPt(e), L = selLayer();
     drag = { p0: p, last: p, moved: false, button: e.button, mode: null };
     if (L && L.type === 'structure' && buildMode && e.button !== 1) { drag.mode = 'build'; drag.L = L; drag.remove = e.button === 2 || e.altKey; return; }
@@ -895,11 +1007,14 @@
     } else drag.mode = e.shiftKey ? 'pan' : 'orbit';
   });
   overlay.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch' && touchMove(e)) return;
+    if (pinch) return;
     if (!drag) {
+      if (e.pointerType === 'touch') return;
       // destaca a parte do gizmo sob o mouse
       const g = currentGizmo(), gh = g && hitGizmo(g, docPt(e));
       const key = gh ? gh.type + gh.axis : '', old = gzHover ? gzHover.type + gzHover.axis : '';
-      if (key !== old) { gzHover = gh; overlay.style.cursor = gh ? 'pointer' : ''; markDirty(); }
+      if (key !== old) { gzHover = gh; overlay.style.cursor = gh ? 'pointer' : ''; markOverlay(); }
       return;
     }
     const p = docPt(e), L = drag.L;
@@ -955,6 +1070,7 @@
     markDirty();
   });
   overlay.addEventListener('pointerup', e => {
+    if (e.pointerType === 'touch' && touchUp(e)) return;
     if (!drag) return;
     const d = drag; drag = null;
     overlay.style.cursor = ''; gzActive = null;
@@ -966,7 +1082,7 @@
   // duplo clique no jogador: já entra editando a parte clicada
   overlay.addEventListener('dblclick', e => {
     const p = docPt(e), hit = hitTest(p);
-    if (!hit || hit.type !== 'player') return;
+    if (!hit || !posableOf(hit).length) return;
     if (sel !== hit.id) select(hit.id);
     if (!editing) enterEdit();
     editPart = R3.pickPart(hit, p.nx, p.ny);
@@ -1009,7 +1125,7 @@
     if (!L) return;
     if (k === 'w' && is3D(L)) { setGizmo('move'); return; }
     if (k === 'e' && is3D(L)) { setGizmo('rotate'); return; }
-    if (k === 'p' && L.type === 'player') { editing ? exitEdit() : enterEdit(); return; }
+    if (k === 'p' && posableOf(L).length) { editing ? exitEdit() : enterEdit(); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); removeLayer(L.id); return; }
     if (k === 'b' && L.type === 'structure') { buildMode = !buildMode; refreshInspector(); markDirty(); return; }
     const arrows = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
@@ -1101,12 +1217,16 @@
     for (const x of $('#rightRail').querySelectorAll('[data-panel]')) x.classList.toggle('on', ro && x.dataset.panel === rightView);
     $('.right').className = 'right view-' + rightView;
   }
+  // no celular os painéis viram uma gaveta embaixo do palco: só cabe um de cada vez
+  const narrow = () => window.innerWidth <= 820;
   function setLeft(open, t) {
     if (t && t !== tab) { tab = t; refreshLeft(); }
+    if (open && narrow()) document.body.classList.remove('right-open');
     document.body.classList.toggle('left-open', open); markRails();
   }
   function setRight(open, view) {
     if (view) rightView = view;
+    if (open && narrow()) document.body.classList.remove('left-open');
     document.body.classList.toggle('right-open', open); markRails();
   }
   $('#tabs').addEventListener('click', e => {
@@ -1159,7 +1279,7 @@
       for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) island.push([x, 0, z, 'grass']);
       island.push([0, -1, 0, 'dirt'], [1, -1, 0, 'dirt'], [0, -1, 1, 'dirt'], [-1, -1, 0, 'dirt'], [0, -1, -1, 'dirt'], [0, -2, 0, 'stone']);
       const ores = [[0, 0, 0, 'diamond_ore'], [1, 0, 0, 'gold_ore'], [0, 0, 1, 'emerald_ore'], [1, 0, 1, 'stone'], [0, 1, 0, 'diamond_block'], [1, 1, 0, 'gold_block'], [0, 2, 0, 'emerald_block']];
-      p.append(h('h3', {}, 'Blocos'), h('div', { class: 'muted' }, 'Clique pra adicionar. Com um bloco selecionado, o novo entra encaixado em cima dele.'), grid,
+      p.append(h('h3', {}, 'Blocos'), h('div', { class: 'muted' }, 'Clique pra adicionar. Com um bloco selecionado, o novo entra encaixado em cima dele.'), texNote(), grid,
         h('h4', {}, 'Construções prontas'),
         h('div', { class: 'btns' },
           btn('Plataforma 5×5', () => addLayer(mkStructure(clone(plat), 'Plataforma'))),
@@ -1167,16 +1287,23 @@
           btn('Torre de TNT', () => addLayer(mkStructure([[0, 0, 0, 'tnt'], [0, 1, 0, 'tnt'], [0, 2, 0, 'tnt'], [1, 0, 0, 'tnt']], 'TNT'))),
           btn('Minérios', () => addLayer(mkStructure(clone(ores), 'Minérios')))),
         h('div', { class: 'note' }, 'Encaixe: arraste um bloco até a face de outro e ele gruda ali (o jogador fica em pé em cima). Segure Ctrl pra arrastar solto. Pra montar vários blocos numa camada só: "Modo construir" (tecla B).'));
+    } else if (tab === 'mobs') {
+      p.append(h('h3', {}, 'Mobs'), h('div', { class: 'muted' }, 'Clique pra pôr na cena. Com um bloco selecionado, o mob entra em cima dele. Depois dá pra girar cabeça, braços e patas em "Editar pose".'),
+        mobGrid(id => place3D(mkMob(id))), texNote());
     } else if (tab === 'items') {
-      const grid = itemPicker(id => addLayer(mkItem(id, PX.item(id).name)));
-      p.append(h('h3', {}, 'Itens'), h('div', { class: 'muted' }, 'Entram como figura 2D na frente da cena (dá pra pôr contorno, brilho e encantamento).'), grid,
+      const mode = h('div', { class: 'seg wide' },
+        h('button', { class: prefs.item3d ? 'on' : '', onclick: () => { prefs.item3d = true; localStorage.setItem('thumbmaker.item3d', '1'); refreshLeft(); } }, '🧊 3D na cena'),
+        h('button', { class: prefs.item3d ? '' : 'on', onclick: () => { prefs.item3d = false; localStorage.setItem('thumbmaker.item3d', '0'); refreshLeft(); } }, '🖼 2D adesivo'));
+      const grid = itemPicker(id => prefs.item3d ? place3D(mkItem3D(id)) : addLayer(mkItem(id, PX.item(id).name)));
+      p.append(h('h3', {}, 'Itens'), mode,
+        h('div', { class: 'muted' }, prefs.item3d ? 'Entram como objeto 3D na cena: giram com a câmera, ficam atrás ou na frente das coisas e encaixam em cima dos blocos.' : 'Entram como figura 2D na frente de tudo (bom pra item gigante com brilho e encantamento).'), grid,
         h('div', { class: 'btns' }, btn('Enviar item (PNG)…', async () => {
           const f = await pickFile('image/*'); if (!f) return;
           const id = addAsset(await readDataURL(f));
           getImg(id);
           addLayer(mkItem(null, f.name.replace(/\.[^.]+$/, ''), id));
         })),
-        h('div', { class: 'note' }, 'Pra pôr um item na MÃO do personagem: selecione o jogador, clique em "Editar pose" e depois no braço.'));
+        h('div', { class: 'note' }, 'Pra pôr um item na MÃO do personagem: selecione o jogador, clique em "Editar pose" e depois no braço.'), texNote());
     } else if (tab === 'text') {
       p.append(h('h3', {}, 'Texto'), h('div', { class: 'muted' }, 'Escolha um estilo; o painel de Ajustes abre à direita pra você digitar o texto.'));
       for (const name of Object.keys(TEXT_PRESETS)) {
@@ -1220,6 +1347,22 @@
         })),
         h('div', { class: 'note' }, 'Cores, nuvens e desfoque do fundo ficam no painel da direita quando o Fundo está selecionado.'));
     }
+  }
+  // objeto 3D novo: em cima do bloco selecionado, ou no chão perto do centro da câmera
+  function place3D(L) {
+    const T = selLayer();
+    if (T && T.type === 'structure') { render(); stackOn(L, T); }
+    else {
+      const n = S.layers.filter(l => l.type === 'mob' || l.type === 'item3d').length;
+      Object.assign(L, { x: r3(S.cam.tx + 2.4 - (n % 4) * 1.2), y: 0, z: r3(S.cam.tz + 0.8) });
+    }
+    addLayer(L);
+  }
+  // aviso quando o site está com as texturas desenhadas (sem as do jogo)
+  function texNote() {
+    if (PX.usingMC()) return '';
+    return h('div', { class: 'note' }, 'Texturas simplificadas. Pra usar as texturas reais do Minecraft, abra o .jar do seu jogo: ',
+      btn('Abrir .jar do Minecraft…', openJar, 'primary'));
   }
   async function addImageLayer(dataURL, name) {
     const id = addAsset(dataURL);
@@ -1275,8 +1418,8 @@
         h('div', { class: 'icon-btns' },
           h('button', { title: 'Duplicar', onclick: () => duplicate(L.id) }, '⧉'), h('button', { title: 'Para a frente', onclick: () => moveLayer(L.id, 1) }, '▲'),
           h('button', { title: 'Para trás', onclick: () => moveLayer(L.id, -1) }, '▼'), h('button', { title: 'Apagar', onclick: () => removeLayer(L.id) }, '🗑'))));
-      if (L.type === 'player' && editing) poseEditor(box, L);
-      else ({ player: playerInspector, structure: structureInspector, item: itemInspector, text: textInspector, image: imageInspector, backdrop: backdropInspector, light: lightInspector })[L.type](box, L);
+      if (editing && posableOf(L).length) poseEditor(box, L);
+      else ({ player: playerInspector, mob: mobInspector, item3d: item3dInspector, structure: structureInspector, item: itemInspector, text: textInspector, image: imageInspector, backdrop: backdropInspector, light: lightInspector })[L.type](box, L);
       if (L.type !== 'backdrop' && L.type !== 'light') box.append(fxSection(L));
     }
     box.scrollTop = scroll;
@@ -1314,20 +1457,23 @@
       transform3D(L));
   }
   // painel do modo "Editar pose": escolhe a parte e mostra os controles dela
+  // poses prontas valem para quem tem corpo de gente (jogador, zumbi, esqueleto...)
+  const isHumanoid = L => ['rArm', 'lArm', 'rLeg', 'lLeg'].every(k => posableOf(L).includes(k));
+  const applyPose = (L, p) => { L.pose = L.type === 'mob' ? mobPose(L.mob, Object.assign(Object.fromEntries(posableOf(L).map(k => [k, [0, 0, 0]])), p)) : fullPose(p); changed(true); };
   function poseEditor(box, L) {
-    const chips = h('div', { class: 'chips' }, Object.entries(PART_NAMES).map(([k, n]) =>
-      h('button', { class: k === editPart ? 'on' : '', onclick: () => { editPart = k; refreshInspector(); markDirty(); } }, n)));
-    box.append(card('Editar pose', true, h('div', { class: 'muted' }, 'Clique numa parte do jogador no palco (ou aqui) e arraste os anéis para girar. Esc solta a parte.'), chips,
-      h('div', { class: 'btns' }, btn('✓ Concluir', exitEdit, 'primary'), btn('Zerar pose toda', () => { L.pose = fullPose({}); changed(true); }))));
+    const chips = h('div', { class: 'chips' }, posableOf(L).map(k =>
+      h('button', { class: k === editPart ? 'on' : '', onclick: () => { editPart = k; refreshInspector(); markDirty(); } }, PART_NAMES[k] || k)));
+    box.append(card('Editar pose', true, h('div', { class: 'muted' }, 'Toque/clique numa parte do corpo no palco (ou aqui) e arraste os anéis para girar. Esc solta a parte.'), chips,
+      h('div', { class: 'btns' }, btn('✓ Concluir', exitEdit, 'primary'), btn('Zerar pose toda', () => applyPose(L, {})))));
     if (!editPart) {
-      box.append(sec('Poses prontas', h('div', { class: 'btns' }, Object.keys(POSES).map(n => btn(n, () => { L.pose = fullPose(POSES[n]); changed(true); })))));
+      if (isHumanoid(L)) box.append(sec('Poses prontas', h('div', { class: 'btns' }, Object.keys(POSES).map(n => btn(n, () => applyPose(L, POSES[n]))))));
       return;
     }
     const P = L.pose[editPart];
     box.append(card(PART_NAMES[editPart], true,
       slider('Girar ↕ (X)', P, 0, -180, 180, 1), slider('Girar ↔ (Y)', P, 1, -180, 180, 1), slider('Inclinar (Z)', P, 2, -180, 180, 1),
       h('div', { class: 'btns' }, btn('↺ Zerar esta parte', () => { L.pose[editPart] = [0, 0, 0]; changed(true); }))));
-    if (editPart === 'rArm' || editPart === 'lArm') {
+    if ((editPart === 'rArm' || editPart === 'lArm') && canHold(L)) {
       const side = editPart === 'rArm' ? 'r' : 'l', cur = L.held[side];
       const it = cur && PX.item(cur);
       box.append(card('Item na mão', true,
@@ -1336,6 +1482,24 @@
         itemPicker(id => { L.held[side] = id; changed(true); }, cur),
         slider('Ângulo do item', L, 'heldAngle', -180, 180, 1), slider('Tamanho do item', L, 'heldScale', 0.3, 2, 0.05)));
     }
+  }
+  function mobGrid(onPick, active) {
+    return h('div', { class: 'grid mobs' }, Object.values(MOBS.D).map(m =>
+      h('button', { class: m.id === active ? 'on' : '', title: m.name, onclick: () => onPick(m.id) }, h('img', { src: MOBS.icon(m.id) }), h('span', {}, m.name))));
+  }
+  function mobInspector(box, L) {
+    const m = mobDef(L), hum = isHumanoid(L);
+    box.append(
+      posableOf(L).length ? h('button', { class: 'primary big', onclick: enterEdit }, '✎ Editar pose', h('small', {}, m.held ? 'girar cabeça, braços, pernas e trocar itens' : 'girar cabeça e patas')) : null,
+      hum ? sec('Poses prontas', h('div', { class: 'btns' }, Object.keys(POSES).map(n => btn(n, () => applyPose(L, POSES[n]))))) : null,
+      card('Trocar mob', false, mobGrid(id => { L.mob = id; L.name = MOBS.D[id].name; L.pose = mobPose(id); changed(true); }, L.mob)),
+      sec('Aparência', check('Levando dano (vermelho)', L, 'hurt')),
+      m.held ? card('Itens na mão', false, choose('Mão direita', L.held, 'r', itemOptions()), choose('Mão esquerda', L.held, 'l', itemOptions()),
+        slider('Ângulo do item', L, 'heldAngle', -180, 180, 1), slider('Tamanho do item', L, 'heldScale', 0.3, 2, 0.05)) : null,
+      transform3D(L));
+  }
+  function item3dInspector(box, L) {
+    box.append(sec('Item 3D', itemPicker(id => { L.item = id; L.name = PX.item(id).name; changed(true); }, L.item)), transform3D(L));
   }
   function lightInspector(box, L) {
     const k = L.kind;
@@ -1411,7 +1575,16 @@
       sec('Câmera', slider('Zoom da lente', S.cam, 'fov', 15, 90, 1), slider('Distância', S.cam, 'dist', 1, 40, 0.1),
         h('div', { class: 'btns' }, btn('Câmera padrão', resetCam))),
       lightSection(),
-      h('div', { class: 'note' }, 'Dica: cada jogador, construção, item e texto é uma camada separada, com efeitos próprios. ▲▼ decidem o que fica na frente.'));
+      texSection(),
+      h('div', { class: 'note' }, 'Dica: cada jogador, mob, construção, item e texto é uma camada separada, com efeitos próprios. ▲▼ decidem o que fica na frente.'));
+  }
+  function texSection() {
+    const where = navigator.platform && /win/i.test(navigator.platform) ? '%APPDATA%\\.minecraft\\versions\\(versão)\\(versão).jar' : '.minecraft/versions/(versão)/(versão).jar';
+    return card('Texturas do Minecraft', !PX.usingMC(),
+      h('div', { class: 'muted' }, PX.usingMC() ? 'Usando as texturas reais do jogo.' : 'Usando texturas desenhadas por código.'),
+      h('div', { class: 'btns' }, btn('Abrir .jar do Minecraft…', openJar, PX.usingMC() ? '' : 'primary'),
+        PX.usingMC() && !window.MC_TEX ? btn('Esquecer texturas', async () => { await JAR.forget(); location.reload(); }) : null),
+      h('div', { class: 'muted' }, 'O arquivo fica em ' + where + '. É lido só no seu navegador, nada é enviado. Versões novas trazem a maça e a lança; dá pra escolher dois jars juntos (um novo e um 1.20.1) pra ter tudo.'));
   }
   function lightSection() {
     return sec('Luz da cena 3D',
@@ -1458,13 +1631,15 @@
       return im(headCache.get(key));
     }
     if (L.type === 'structure') return im(PX.blockIcon(L.blocks[0] ? L.blocks[0][3] : 'stone'));
+    if (L.type === 'mob') return im(MOBS.icon(L.mob));
+    if (L.type === 'item3d') return PX.item(L.item) ? im(spriteURL(L.item)) : 'I';
     if (L.type === 'item') return L.img ? (S.assets[L.img] ? im(S.assets[L.img]) : 'I') : im(spriteURL(L.sprite));
     if (L.type === 'image') return S.assets[L.src] ? im(S.assets[L.src]) : 'Im';
     if (L.type === 'text') return 'T';
     if (L.type === 'light') return h('span', { class: 'ico-light', style: `background:${L.kind === 'vignette' ? '#555' : L.color}` });
     return 'F';
   }
-  const TYPE_NAME = { player: 'Jogador', structure: 'Blocos', item: 'Item', text: 'Texto', image: 'Imagem', backdrop: 'Fundo', light: 'Luz' };
+  const TYPE_NAME = { player: 'Jogador', mob: 'Mob', item3d: 'Item 3D', structure: 'Blocos', item: 'Item 2D', text: 'Texto', image: 'Imagem', backdrop: 'Fundo', light: 'Luz' };
   let layersTimer = 0;
   function refreshLayersSoon() { clearTimeout(layersTimer); layersTimer = setTimeout(refreshLayers, 100); }
   function refreshLayers() {
@@ -1504,6 +1679,11 @@
   function saveProjectFile() { download(new Blob([projectJSON()], { type: 'application/json' }), `thumb-${stamp()}.thumb.json`); toast('Projeto salvo.'); }
 
   $('#docSize').addEventListener('change', e => { const [w, hh] = e.target.value.split('x').map(Number); setDocSize(w, hh); });
+  for (const b of document.querySelectorAll('[data-format]')) b.addEventListener('click', () => {
+    const f = b.dataset.format;
+    if (f === 'tall') setDocSize(1080, 1920); else if (f === 'square') setDocSize(1080, 1080); else setDocSize(1280, 720);
+    toast(f === 'tall' ? 'Formato Shorts (1080×1920)' : f === 'square' ? 'Formato quadrado (1080×1080)' : 'Formato YouTube (1280×720)');
+  });
   $('#btnUndo').onclick = undo; $('#btnRedo').onclick = redo; $('#btnCam').onclick = resetCam;
   $('#btnExport').onclick = () => exportImage('image/png');
   $('#btnExportJpg').onclick = () => exportImage('image/jpeg');
@@ -1531,9 +1711,13 @@
   // ---------------- Início ----------------
   start();
   async function start() {
-  const usedMC = await PX.loadMC();
-  if (window.MC_SKIN) {
-    try { DEFAULT_SKIN = normalizeSkin(await loadImage(window.MC_SKIN)); } catch (e) { /* fica a desenhada */ }
+  // texturas: js/mc-textures.js (versão local) ou as guardadas de um .jar aberto antes
+  let usedMC = await PX.loadMC();
+  if (!usedMC && JAR.supported()) { const raw = await JAR.load(); if (raw) usedMC = await PX.loadMC(raw); }
+  // skin padrão: a do arquivo de texturas; no site publicado, img/skin-padrao.png
+  const skinURL = window.MC_SKIN || (location.protocol !== 'file:' ? 'img/skin-padrao.png' : null);
+  if (skinURL) {
+    try { DEFAULT_SKIN = normalizeSkin(await loadImage(skinURL)); } catch (e) { /* fica a desenhada */ }
   }
   DEFAULT_SLIM = isSlim(DEFAULT_SKIN);
   R3.init(W(), H());
@@ -1546,7 +1730,7 @@
   applyDocSize();
   refreshAll();
   commit();
-  if (document.fonts) document.fonts.ready.then(() => { markDirty(); refreshInspectorSoon(); });
+  if (document.fonts) document.fonts.ready.then(() => { bumpAssets(); refreshInspectorSoon(); });
   // Atalhos de teste pela URL: #sel=2&tab=items&build=1
   const qs = new URLSearchParams(location.hash.slice(1));
   markRails();
@@ -1561,10 +1745,20 @@
   if (qs.get('sel') && S.layers[+qs.get('sel')]) { select(S.layers[+qs.get('sel')].id); if (qs.get('build')) { buildMode = true; refreshInspector(); } }
   if (qs.get('light')) { const L = mkLight(qs.get('light')); addLayer(L); refreshAll(); }
   if (qs.get('gz')) setGizmo(qs.get('gz') === 'rot' ? 'rotate' : 'move');
+  if (qs.get('row')) { // fila de mobs sozinhos (teste)
+    const ids = qs.get('row').split(','), n = ids.length;
+    S.layers = [S.layers.find(l => l.type === 'backdrop')]; sel = null;
+    Object.assign(S.cam, { tx: 0, ty: 0.9, tz: 0, dist: 1.6 + n * 1.25, theta: +(qs.get('th') || 0.5), phi: 0.15 });
+    ids.forEach((id, i) => { const L = mkMob(id); Object.assign(L, { x: (i - (n - 1) / 2) * 1.7, ry: 0 }); S.layers.push(L); });
+    refreshAll();
+  }
+  if (qs.get('mob')) for (const id of qs.get('mob').split(',')) place3D(mkMob(id));
+  if (qs.get('item3d')) for (const id of qs.get('item3d').split(',')) place3D(mkItem3D(id));
+  if (qs.get('fmt')) setDocSize(...qs.get('fmt').split('x').map(Number));
   if (qs.get('edit')) { enterEdit(); editPart = qs.get('edit'); refreshInspector(); markDirty(); }
   requestAnimationFrame(fitStage);
   // o palco acompanha a abertura/fechamento dos painéis (inclusive durante a animação)
   if (window.ResizeObserver) new ResizeObserver(() => { fitStage(); markDirty(); }).observe($('#stageWrap'));
-  if (!usedMC) toast('Sem js/mc-textures.js: usando texturas desenhadas. Rode tools/gerar_texturas.ps1.');
+  if (!usedMC) toast('Texturas simplificadas. Pra usar as reais: Blocos → "Abrir .jar do Minecraft".');
   }
 })();

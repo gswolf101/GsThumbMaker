@@ -5,6 +5,13 @@ const R3 = (() => {
   let renderer, camera;
   const entries = new Map(); // layerId -> {scene, root, key, parts, lights}
   const texCache = new Map();
+  let gen = 0; // muda quando as texturas são trocadas (ex.: .jar carregado): força remontar tudo
+  function reset() {
+    gen++;
+    for (const t of texCache.values()) t.dispose();
+    texCache.clear();
+    for (const k of Object.keys(blockMats)) delete blockMats[k];
+  }
 
   function init(w, h) {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
@@ -97,6 +104,70 @@ const R3 = (() => {
     return { root, parts };
   }
 
+  // ---------- Modelos no formato do Minecraft (mobs, escudo) ----------
+  // conversão: x igual, y para cima (24 - y), z invertido (a frente do modelo olha para +z)
+  function texFor(canvas) {
+    if (!texCache.has(canvas)) texCache.set(canvas, nearestTex(canvas));
+    return texCache.get(canvas);
+  }
+  function boxGeo(b, tw, th) {
+    const [u, v, x, y, z, w, h, d, inf = 0, mirror = false] = b;
+    const g = new THREE.BoxGeometry((w + inf * 2) * P, (h + inf * 2) * P, (d + inf * 2) * P);
+    const uv = g.attributes.uv, e = 0.02;
+    const set = (face, fx, fy, fw, fh) => {
+      let u0 = (fx + e) / tw, u1 = (fx + fw - e) / tw;
+      if (mirror) [u0, u1] = [u1, u0];
+      const v0 = 1 - (fy + e) / th, v1 = 1 - (fy + fh - e) / th, i = face * 4;
+      uv.setXY(i, u0, v0); uv.setXY(i + 1, u1, v0); uv.setXY(i + 2, u0, v1); uv.setXY(i + 3, u1, v1);
+    };
+    const left = [u + d + w, v + d, d, h], right = [u, v + d, d, h];
+    set(0, ...(mirror ? right : left)); set(1, ...(mirror ? left : right));
+    set(2, u + d, v, w, d); set(3, u + d + w, v, w, d);
+    set(4, u + d, v + d, w, h); set(5, u + 2 * d + w, v + d, w, h);
+    uv.needsUpdate = true;
+    g.translate((x + w / 2) * P, -(y + h / 2) * P, -(z + d / 2) * P);
+    return g;
+  }
+  function buildModel(m, texs, hurt) {
+    const [tw, th] = m.size, root = new THREE.Group(), body = new THREE.Group(), parts = {};
+    body.scale.setScalar(m.scale || 1);
+    root.add(body);
+    const color = hurt ? 0xff7a7a : 0xffffff;
+    const mats = texs.map(t => t && new THREE.MeshLambertMaterial({ map: texFor(t), color, alphaTest: 0.1, side: THREE.DoubleSide }));
+    const glass = texs[0] && new THREE.MeshLambertMaterial({ map: texFor(texs[0]), color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const make = (name, def, parent, top) => {
+      const g = new THREE.Group();
+      const [px, py, pz] = def.pivot;
+      g.position.set(px * P, (top ? 24 - py : -py) * P, -pz * P);
+      if (def.rot) g.rotation.set(def.rot[0], -def.rot[1], -def.rot[2], 'ZYX');
+      for (const b of def.boxes) {
+        const mat = def.translucent ? glass : mats[b[10] || 0];
+        if (mat) g.add(new THREE.Mesh(boxGeo(b, tw, th), mat));
+      }
+      if (def.children) for (const [cn, cd] of Object.entries(def.children)) make(cn, cd, g, false);
+      if (m.posable.includes(name)) g.userData.partName = name;
+      parts[name] = g; parent.add(g);
+    };
+    for (const [n, d] of Object.entries(m.parts)) make(n, d, body, true);
+    return { root, parts };
+  }
+  // escudo: placa 12x22x1 + alça, centrado na origem, frente para +z
+  function shieldModel(tex) {
+    const mat = new THREE.MeshLambertMaterial({ map: texFor(tex), alphaTest: 0.1 });
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(boxGeo([0, 0, -6, -11, -2, 12, 22, 1], 64, 64), mat));
+    g.add(new THREE.Mesh(boxGeo([26, 0, -1, -3, -1, 2, 6, 6], 64, 64), mat));
+    return g;
+  }
+  // item solto na cena: em pé, com a base no chão
+  function buildItem3D(it) {
+    const root = new THREE.Group();
+    if (!it) return root;
+    if (it.def && it.def.model === 'shield') { const s = shieldModel(it.def.tex); s.position.y = 11 * P; root.add(s); }
+    else root.add(spriteMesh(it.canvas, [it.canvas.width / 2, it.canvas.height]));
+    return root;
+  }
+
   // Item 3D extrudado a partir do sprite 16x16
   function spriteMesh(cv, grip) {
     const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
@@ -126,14 +197,23 @@ const R3 = (() => {
     return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true }));
   }
 
-  function attachHeld(armGroup, itemCanvas, grip, angle, scale, left) {
+  function attachHeld(armGroup, it, angle, scale, left) {
+    if (it.def && it.def.model === 'shield') {
+      // escudo: na frente da mão, de frente para onde o personagem olha
+      const s = shieldModel(it.def.tex);
+      s.position.set((left ? 1 : -1) * 1 * P, -8 * P, 3 * P);
+      s.rotation.z = THREE.MathUtils.degToRad(angle);
+      s.scale.setScalar(scale / 0.85);
+      armGroup.add(s);
+      return;
+    }
     const holder = new THREE.Group();
     holder.position.set(0, -9 * P, 0);
     holder.rotation.y = -Math.PI / 2;
     const spin = new THREE.Group();
     spin.rotation.z = THREE.MathUtils.degToRad(angle - 30);
     spin.scale.setScalar(scale);
-    const m = spriteMesh(itemCanvas, grip);
+    const m = spriteMesh(it.canvas, it.grip);
     spin.add(m); holder.add(spin);
     if (left) holder.scale.z = -1;
     armGroup.add(holder);
@@ -162,19 +242,31 @@ const R3 = (() => {
     let e = entries.get(L.id);
     if (!e) { e = makeScene(); e.root = null; e.key = ''; entries.set(L.id, e); }
     let key;
-    if (L.type === 'player') key = JSON.stringify([L.skin, ctx.skinReady(L), L.slim, L.hurt, L.held, L.heldAngle, L.heldScale]);
-    else key = JSON.stringify(L.blocks);
+    if (L.type === 'player') key = JSON.stringify([gen, L.skin, ctx.skinReady(L), L.slim, L.hurt, L.held, L.heldAngle, L.heldScale]);
+    else if (L.type === 'mob') key = JSON.stringify([gen, L.mob, L.hurt, L.held, L.heldAngle, L.heldScale]);
+    else if (L.type === 'item3d') key = JSON.stringify([gen, L.item]);
+    else key = gen + JSON.stringify(L.blocks);
     if (key !== e.key) {
       if (e.root) { e.scene.remove(e.root); disposeTree(e.root); }
       e.parts = null;
-      if (L.type === 'player') {
-        const p = buildPlayer(ctx.skinCanvas(L), L.slim, L.hurt);
+      const hold = p => {
         for (const side of ['r', 'l']) {
           const id = L.held && L.held[side];
-          const it = id && ctx.item(id);
-          if (it) attachHeld(p.parts[side + 'Arm'], it.canvas, it.grip, L.heldAngle || 0, L.heldScale || 0.85, side === 'l');
+          const it = id && p.parts[side + 'Arm'] && ctx.item(id);
+          if (it) attachHeld(p.parts[side + 'Arm'], it, L.heldAngle || 0, L.heldScale || 0.85, side === 'l');
         }
+      };
+      if (L.type === 'player') {
+        const p = buildPlayer(ctx.skinCanvas(L), L.slim, L.hurt);
+        hold(p);
         e.root = p.root; e.parts = p.parts;
+      } else if (L.type === 'mob') {
+        const m = MOBS.D[L.mob] || MOBS.D.zombie;
+        const p = buildModel(m, MOBS.textures(m), L.hurt);
+        if (m.held) hold(p);
+        e.root = p.root; e.parts = p.parts;
+      } else if (L.type === 'item3d') {
+        e.root = buildItem3D(ctx.item(L.item));
       } else {
         const g = new THREE.Group();
         for (const [x, y, z, type] of L.blocks) {
@@ -197,9 +289,10 @@ const R3 = (() => {
     e.root.rotation.set(D2R(L.rx || 0), D2R(L.ry || 0), D2R(L.rz || 0), 'YXZ');
     e.root.scale.setScalar(L.scale || 1);
     if (e.parts && L.pose) {
-      for (const k of ['head', 'body', 'rArm', 'lArm', 'rLeg', 'lLeg']) {
+      for (const [k, g] of Object.entries(e.parts)) {
+        if (!g.userData.partName) continue; // partes com giro fixo (corpo dos bichos de 4 patas etc.)
         const r = L.pose[k] || [0, 0, 0];
-        e.parts[k].rotation.set(D2R(r[0]), D2R(r[1]), D2R(r[2]));
+        g.rotation.set(D2R(r[0]), D2R(r[1]), D2R(r[2]));
       }
     }
     e.amb.intensity = light.ambient;
@@ -242,6 +335,8 @@ const R3 = (() => {
     g.drawImage(renderer.domElement, 0, 0, out.width, out.height);
   }
 
+  // monta (se preciso) e posiciona a camada, sem desenhar: usado para medir e para o clique
+  function prepare(L, ctx) { applyTransform(L, entryFor(L, ctx), ctx.light); }
   function drop(id) {
     const e = entries.get(id);
     if (e && e.root) disposeTree(e.root);
@@ -387,5 +482,5 @@ const R3 = (() => {
     return { r, u };
   }
 
-  return { init, resize, updateCamera, render, drop, pick, planePoint, groundCell, screenBox, cameraBasis, spriteMesh, localToWorld, pickPart, gizmo, rotateBy, partBox };
+  return { init, reset, prepare, resize, updateCamera, render, drop, pick, planePoint, groundCell, screenBox, cameraBasis, spriteMesh, localToWorld, pickPart, gizmo, rotateBy, partBox };
 })();

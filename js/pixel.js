@@ -411,9 +411,10 @@ red_wool|Lã vermelha|red_wool
 black_wool|Lã preta|black_wool`;
 
   // id | nome | textura | flags (t = ferramenta, segurada pelo cabo; e = brilho de encantamento)
-  const MAT = [['wooden', 'madeira'], ['stone', 'pedra'], ['iron', 'ferro'], ['golden', 'ouro'], ['diamond', 'diamante'], ['netherite', 'netherita']];
-  const TOOLS = [['sword', 'Espada'], ['pickaxe', 'Picareta'], ['axe', 'Machado'], ['shovel', 'Pá'], ['hoe', 'Enxada']];
-  const MC_ITEMS = [];
+  // (itens que a versão do jogo não tiver, como cobre e lança nas versões antigas, ficam de fora sozinhos)
+  const MAT = [['wooden', 'madeira'], ['stone', 'pedra'], ['copper', 'cobre'], ['iron', 'ferro'], ['golden', 'ouro'], ['diamond', 'diamante'], ['netherite', 'netherita']];
+  const TOOLS = [['sword', 'Espada'], ['spear', 'Lança'], ['axe', 'Machado'], ['pickaxe', 'Picareta'], ['shovel', 'Pá'], ['hoe', 'Enxada']];
+  const MC_ITEMS = [['mace', 'Maça', 'mace', 't'], ['shield', 'Escudo', 'entity/shield', 's']];
   for (const [t, tn] of TOOLS) for (const [m, mn] of MAT) MC_ITEMS.push([`${m}_${t}`, `${tn} de ${mn}`, `${m}_${t}`, 't']);
   `bow|Arco|bow|t
 crossbow|Besta|crossbow_standby|t
@@ -531,16 +532,76 @@ xp_orb|Orbe de XP|misc/xp_orb`.split('\n').forEach(l => MC_ITEMS.push(l.trim().s
     ITEM_ALIAS['sword_' + old] = now + '_sword'; ITEM_ALIAS['pick_' + old] = now + '_pickaxe';
   }
 
-  let usingMC = false;
-  function loadMC() {
-    const src = window.MC_TEX;
-    if (!src) return Promise.resolve(false);
-    return Promise.all(Object.entries(src).map(([k, url]) => new Promise(res => {
+  // texturas cinzas que o jogo pinta com a cor do bioma (cores padrão de planície)
+  const TINTS = {
+    'block/grass_block_top': '#79C05A', 'block/grass_block_side_overlay': '#79C05A', 'block/grass': '#79C05A', 'block/short_grass': '#79C05A',
+    'block/tall_grass_top': '#79C05A', 'block/tall_grass_bottom': '#79C05A', 'block/fern': '#79C05A', 'block/large_fern_top': '#79C05A',
+    'block/large_fern_bottom': '#79C05A', 'block/oak_leaves': '#48B518', 'block/jungle_leaves': '#48B518', 'block/acacia_leaves': '#48B518',
+    'block/dark_oak_leaves': '#48B518', 'block/mangrove_leaves': '#92BD59', 'block/vine': '#48B518', 'block/spruce_leaves': '#619961',
+    'block/birch_leaves': '#80A755', 'block/lily_pad': '#208030', 'block/sugar_cane': '#79C05A', 'block/water_still': '#3F76E4', 'block/water_flow': '#3F76E4',
+  };
+  function tint(c, hexCol) {
+    const g = c.getContext('2d'), d = g.getImageData(0, 0, c.width, c.height), n = parseInt(hexCol.slice(1), 16);
+    const r = (n >> 16) & 255, gg = (n >> 8) & 255, b = n & 255;
+    for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i] * r / 255; d.data[i + 1] = d.data[i + 1] * gg / 255; d.data[i + 2] = d.data[i + 2] * b / 255; }
+    g.putImageData(d, 0, 0);
+    return c;
+  }
+  function crop(src, x, y, w, h, outW = w, outH = h) {
+    const c = canvas(outW, outH), g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.drawImage(src, x, y, w, h, 0, 0, outW, outH);
+    return c;
+  }
+  // qualquer fonte (data URL, Blob, ImageBitmap, canvas) vira canvas
+  function toCanvas(v) {
+    if (v instanceof HTMLCanvasElement) return Promise.resolve(v);
+    if (typeof ImageBitmap !== 'undefined' && v instanceof ImageBitmap) { const c = canvas(v.width, v.height); c.getContext('2d').drawImage(v, 0, 0); return Promise.resolve(c); }
+    if (v instanceof Blob) return createImageBitmap(v).then(toCanvas);
+    return new Promise(res => {
       const i = new Image();
-      i.onload = () => { const c = canvas(i.width, i.height); c.getContext('2d').drawImage(i, 0, 0); TEX['mc:' + k] = c; res(); };
-      i.onerror = () => res();
-      i.src = url;
-    }))).then(() => {
+      i.onload = () => { const c = canvas(i.width, i.height); c.getContext('2d').drawImage(i, 0, 0); res(c); };
+      i.onerror = () => res(null);
+      i.src = v;
+    });
+  }
+
+  let usingMC = false;
+  // raw: { 'block/stone': fonte, 'item/...': ..., 'mob/pig': ..., 'entity/shield': ..., 'gui/...': ... }
+  // (window.MC_TEX, gerado pelo script, ou as texturas lidas de um .jar no navegador)
+  function loadMC(raw = window.MC_TEX) {
+    if (!raw || !Object.keys(raw).length) return Promise.resolve(false);
+    return Promise.all(Object.entries(raw).map(([k, v]) => toCanvas(v).then(c => [k, c]))).then(list => {
+      for (const k of Object.keys(TEX)) if (k.startsWith('mc:')) delete TEX[k];
+      for (const k of Object.keys(iconCache)) delete iconCache[k];
+      for (let [k, c] of list) {
+        if (!c) continue;
+        if (/^(block|item)\//.test(k)) {
+          if (c.height > c.width) c = crop(c, 0, 0, c.width, c.width); // animada: primeiro quadro
+          if (c.width > 64) continue;
+          if (TINTS[k]) c = tint(c, TINTS[k]);
+        }
+        TEX['mc:' + k] = c;
+      }
+      const M = k => TEX['mc:' + k];
+      // corações, fome e armadura: sprites separados (versões novas) ou recortes do gui/icons (antigas)
+      const icons = M('gui/icons');
+      const hud = { 'gui/heart': ['gui/heart_full', 52, 0], 'gui/heart_half': ['gui/heart_half', 61, 0], 'gui/golden_heart': ['gui/heart_golden', 52, 45],
+        'gui/hunger': ['gui/food_full', 52, 27], 'gui/armor': ['gui/armor_full', 34, 9] };
+      for (const [out, [spr, x, y]] of Object.entries(hud)) {
+        if (M(spr)) TEX['mc:' + out] = M(spr);
+        else if (icons) TEX['mc:' + out] = crop(icons, x, y, 9, 9);
+      }
+      if (M('entity/xp_orb')) TEX['mc:misc/xp_orb'] = crop(M('entity/xp_orb'), 0, 0, 16, 16);
+      // poções coloridas: líquido pintado + garrafa
+      const bottle = M('item/potion'), liquid = M('item/potion_overlay');
+      if (bottle && liquid) {
+        for (const [n, col] of [['red', '#F82423'], ['blue', '#385DC6'], ['purple', '#8932C8'], ['green', '#4E9331'], ['pink', '#CD5CAB'], ['orange', '#E49A3A'], ['black', '#1F1F23'], ['cyan', '#2E9FB0']]) {
+          const c = canvas(16, 16), g = c.getContext('2d');
+          g.drawImage(tint(crop(liquid, 0, 0, liquid.width, liquid.height), col), 0, 0, 16, 16); g.drawImage(bottle, 0, 0, 16, 16);
+          TEX['mc:misc/potion_' + n] = c;
+        }
+      }
       const T = n => 'mc:' + (n.includes('/') ? n : 'block/' + n);
       const lucky = BLOCKS.lucky;
       for (const k of Object.keys(BLOCKS)) delete BLOCKS[k];
@@ -561,12 +622,29 @@ xp_orb|Orbe de XP|misc/xp_orb`.split('\n').forEach(l => MC_ITEMS.push(l.trim().s
       for (const [id, name, tex, flags = ''] of MC_ITEMS) {
         const key = 'mc:' + (tex.includes('/') ? tex : 'item/' + tex);
         if (!TEX[key]) continue;
+        if (flags.includes('s')) { addShield(name, TEX[key]); continue; }
         ITEMS[id] = { id, name, make: () => TEX[key], grip: flags.includes('t') ? [3, 12] : null, glint: flags.includes('e'), _c: null };
       }
       usingMC = true;
       return true;
     });
   }
+
+  // ---------- Escudo (modelo 3D: placa 12x22x1 + alça, textura 64x64) ----------
+  function addShield(name, texCanvas) {
+    // ícone = frente da placa
+    ITEMS.shield = { id: 'shield', name, model: 'shield', tex: texCanvas, grip: [12, 12], glint: false, _c: null,
+      make: () => { const c = canvas(24, 24), g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(texCanvas, 1, 1, 12, 22, 6, 1, 12, 22); return c; } };
+  }
+  function shieldFallback() {
+    const c = canvas(64, 64), g = c.getContext('2d'), r = rng(5);
+    noise(g, 0, 0, 28, 24, '#785430', 0.12, r);
+    noise(g, 1, 1, 12, 22, '#8f653a', 0.1, r);
+    g.fillStyle = '#9a9a9a'; g.fillRect(1, 1, 12, 1); g.fillRect(1, 22, 12, 1); g.fillRect(1, 1, 1, 22); g.fillRect(12, 1, 1, 22); g.fillRect(6, 1, 2, 22);
+    noise(g, 26, 0, 16, 12, '#5a3e22', 0.1, r);
+    return c;
+  }
+  addShield('Escudo', shieldFallback());
   const block = id => BLOCKS[id] || BLOCKS[BLOCK_ALIAS[id]] || BLOCKS.stone || BLOCKS.lucky;
   const itemDef = id => ITEMS[id] || ITEMS[ITEM_ALIAS[id]] || null;
   function sprite(id) { const it = itemDef(id); if (!it) return null; return it._c || (it._c = it.make()); }
@@ -592,5 +670,5 @@ xp_orb|Orbe de XP|misc/xp_orb`.split('\n').forEach(l => MC_ITEMS.push(l.trim().s
     return c;
   }
 
-  return { TEX, BLOCKS, ITEMS, TIERS, sprite, blockIcon, defaultSkin, rng, canvas, loadMC, block, item: itemDef, usingMC: () => usingMC };
+  return { TEX, BLOCKS, ITEMS, TIERS, sprite, blockIcon, defaultSkin, rng, canvas, noise, loadMC, block, item: itemDef, usingMC: () => usingMC };
 })();

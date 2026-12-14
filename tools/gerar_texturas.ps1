@@ -1,9 +1,13 @@
-﻿# Gera js/mc-textures.js com as texturas do Minecraft tiradas do jar do jogo instalado no PC,
-# e a skin padrão. Uso pessoal: o arquivo gerado fica fora do git (.gitignore), não publique.
-#   .\tools\gerar_texturas.ps1 [-Jar caminho\1.20.1.jar] [-Skin caminho\skin.png]
+﻿# Gera js/mc-textures.js com as texturas do Minecraft tiradas do jar do jogo, e a skin padrão.
+# Uso pessoal: o arquivo gerado fica fora do git (.gitignore), não publique.
+#   .\tools\gerar_texturas.ps1 [-Jar versao-nova.jar] [-JarAntigo 1.20.1.jar] [-Skin skin.png]
+# -Jar: versão nova (blocos e itens, inclusive maça e lança). Padrão: o client-*.jar mais novo em
+#       %LOCALAPPDATA%\GsThumbMaker (baixado do servidor oficial da Mojang).
+# -JarAntigo: versão 1.20.1, preferida para os mobs (formato das texturas que o editor conhece).
 # Sem -Skin, usa skin.png na pasta do projeto (se existir).
 param(
-   [string]$Jar = "$env:USERPROFILE\curseforge\minecraft\Install\versions\1.20.1\1.20.1.jar",
+   [string]$Jar = "",
+   [string]$JarAntigo = "$env:USERPROFILE\curseforge\minecraft\Install\versions\1.20.1\1.20.1.jar",
    [string]$Skin = (Join-Path (Split-Path -Parent $PSScriptRoot) "skin.png")
 )
 $ErrorActionPreference = "Stop"
@@ -12,15 +16,19 @@ Add-Type -AssemblyName System.Drawing
 
 $PASTA = Split-Path -Parent $PSScriptRoot
 $SAIDA = Join-Path $PASTA "js\mc-textures.js"
-
-# texturas cinzas que o jogo pinta com a cor do bioma (cores padrão de planície)
-$TINTAS = @{
-   "block/grass_block_top" = "79C05A"; "block/grass_block_side_overlay" = "79C05A"; "block/grass" = "79C05A"; "block/tall_grass_top" = "79C05A"
-   "block/tall_grass_bottom" = "79C05A"; "block/fern" = "79C05A"; "block/large_fern_top" = "79C05A"; "block/large_fern_bottom" = "79C05A"
-   "block/oak_leaves" = "48B518"; "block/jungle_leaves" = "48B518"; "block/acacia_leaves" = "48B518"; "block/dark_oak_leaves" = "48B518"
-   "block/mangrove_leaves" = "92BD59"; "block/vine" = "48B518"; "block/spruce_leaves" = "619961"; "block/birch_leaves" = "80A755"
-   "block/lily_pad" = "208030"; "block/sugar_cane" = "79C05A"; "block/water_still" = "3F76E4"; "block/water_flow" = "3F76E4"
+if (-not $Jar) {
+   $novo = Get-ChildItem "$env:LOCALAPPDATA\GsThumbMaker\client-*.jar" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+   if ($novo) { $Jar = $novo.FullName }
 }
+$jars = @()
+foreach ($j in @($Jar, $JarAntigo)) { if ($j -and (Test-Path $j)) { $jars += $j } }
+if ($jars.Count -eq 0) { throw "Nenhum jar do Minecraft encontrado. Passe -Jar caminho\versao.jar" }
+Write-Host "Jars: $($jars -join ' | ')"
+
+# lista compartilhada com o site (js/mc-paths.js)
+$pathsJs = Get-Content (Join-Path $PASTA "js\mc-paths.js") -Raw -Encoding UTF8
+$json = $pathsJs.Substring($pathsJs.IndexOf('{')); $json = $json.Substring(0, $json.LastIndexOf('}') + 1)
+$MC_PATHS = $json | ConvertFrom-Json
 
 function Read-Bitmap($zip, [string]$caminho) {
    $e = $zip.GetEntry("assets/minecraft/textures/$caminho.png")
@@ -42,13 +50,6 @@ function Get-Crop($bmp, [int]$x, [int]$y, [int]$w, [int]$h) {
    $g.Dispose()
    return $out
 }
-function Set-Tint($bmp, [string]$hexCor) {
-   $r = [Convert]::ToInt32($hexCor.Substring(0, 2), 16); $gg = [Convert]::ToInt32($hexCor.Substring(2, 2), 16); $b = [Convert]::ToInt32($hexCor.Substring(4, 2), 16)
-   for ($y = 0; $y -lt $bmp.Height; $y++) { for ($x = 0; $x -lt $bmp.Width; $x++) {
-      $c = $bmp.GetPixel($x, $y)
-      if ($c.A -gt 0) { $bmp.SetPixel($x, $y, [Drawing.Color]::FromArgb($c.A, [int]($c.R * $r / 255), [int]($c.G * $gg / 255), [int]($c.B * $b / 255))) }
-   } }
-}
 function Get-DataUrl($bmp) {
    $ms = New-Object IO.MemoryStream
    $bmp.Save($ms, [Drawing.Imaging.ImageFormat]::Png)
@@ -57,52 +58,47 @@ function Get-DataUrl($bmp) {
    return $url
 }
 
-if (-not (Test-Path $Jar)) { throw "Não achei o jar do Minecraft: $Jar" }
-$zip = [IO.Compression.ZipFile]::OpenRead($Jar)
+$zips = $jars | ForEach-Object { [IO.Compression.ZipFile]::OpenRead($_) }
 $sb = New-Object Text.StringBuilder
-[void]$sb.Append("// Gerado por tools/gerar_texturas.ps1 a partir do jar do Minecraft instalado. Uso pessoal.`n")
+[void]$sb.Append("// Gerado por tools/gerar_texturas.ps1 a partir do jar do Minecraft. Uso pessoal.`n")
 [void]$sb.Append("window.MC_TEX = {`n")
-$total = 0
+$feitos = @{}
 try {
-   foreach ($e in $zip.Entries) {
-      $m = [regex]::Match($e.FullName, '^assets/minecraft/textures/((block|item)/[a-z0-9_]+)\.png$')
-      if (-not $m.Success) { continue }
-      $nome = $m.Groups[1].Value
-      $bmp = Read-Bitmap $zip $nome
-      if ($null -eq $bmp) { continue }
-      # texturas animadas são uma tira vertical: fica só o primeiro quadro
-      if ($bmp.Height -gt $bmp.Width) { $c = Get-Crop $bmp 0 0 $bmp.Width $bmp.Width; $bmp.Dispose(); $bmp = $c }
-      if ($bmp.Width -gt 64) { $bmp.Dispose(); continue }
-      if ($TINTAS.ContainsKey($nome)) { Set-Tint $bmp $TINTAS[$nome] }
-      [void]$sb.Append("""$nome"":""$(Get-DataUrl $bmp)"",`n")
-      $bmp.Dispose(); $total++
-   }
-
-   # coração e fome da interface (gui/icons.png)
-   $icons = Read-Bitmap $zip "gui/icons"
-   if ($null -ne $icons) {
-      foreach ($p in @(@("gui/heart", 52, 0), @("gui/heart_half", 61, 0), @("gui/golden_heart", 52, 45), @("gui/hunger", 52, 27), @("gui/armor", 34, 9))) {
-         $c = Get-Crop $icons $p[1] $p[2] 9 9
-         [void]$sb.Append("""$($p[0])"":""$(Get-DataUrl $c)"",`n"); $c.Dispose(); $total++
+   # blocos e itens: o primeiro jar (versão nova) ganha
+   foreach ($zip in $zips) {
+      foreach ($e in $zip.Entries) {
+         $m = [regex]::Match($e.FullName, '^assets/minecraft/textures/((block|item)/[a-z0-9_]+)\.png$')
+         if (-not $m.Success) { continue }
+         $nome = $m.Groups[1].Value
+         if ($feitos.ContainsKey($nome)) { continue }
+         $bmp = Read-Bitmap $zip $nome
+         if ($null -eq $bmp) { continue }
+         # texturas animadas são uma tira vertical: fica só o primeiro quadro
+         if ($bmp.Height -gt $bmp.Width) { $c = Get-Crop $bmp 0 0 $bmp.Width $bmp.Width; $bmp.Dispose(); $bmp = $c }
+         if ($bmp.Width -gt 64) { $bmp.Dispose(); continue }
+         [void]$sb.Append("""$nome"":""$(Get-DataUrl $bmp)"",`n")
+         $bmp.Dispose(); $feitos[$nome] = 1
       }
-      $icons.Dispose()
    }
-   # orbe de experiência (primeiro quadro)
-   $orb = Read-Bitmap $zip "entity/experience_orb"
-   if ($null -ne $orb) { $c = Get-Crop $orb 0 0 16 16; [void]$sb.Append("""misc/xp_orb"":""$(Get-DataUrl $c)"",`n"); $c.Dispose(); $orb.Dispose(); $total++ }
-
-   # poções coloridas: líquido (potion_overlay pintado) + garrafa
-   $garrafa = Read-Bitmap $zip "item/potion"; $liquido = Read-Bitmap $zip "item/potion_overlay"
-   if ($null -ne $garrafa -and $null -ne $liquido) {
-      foreach ($p in @(@("red", "F82423"), @("blue", "385DC6"), @("purple", "8932C8"), @("green", "4E9331"), @("pink", "CD5CAB"), @("orange", "E49A3A"), @("black", "1F1F23"), @("cyan", "2E9FB0"))) {
-         $l = $liquido.Clone(); Set-Tint $l $p[1]
-         $out = New-Object Drawing.Bitmap(16, 16, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
-         $g = [Drawing.Graphics]::FromImage($out); $g.DrawImage($l, 0, 0, 16, 16); $g.DrawImage($garrafa, 0, 0, 16, 16); $g.Dispose()
-         [void]$sb.Append("""misc/potion_$($p[0])"":""$(Get-DataUrl $out)"",`n"); $out.Dispose(); $l.Dispose(); $total++
+   # mobs, escudo, interface: por caminho; o jar antigo tem preferência (formato conhecido dos mobs)
+   $ordem = @($zips); [array]::Reverse($ordem)
+   foreach ($p in $MC_PATHS.PSObject.Properties) {
+      $achou = $false
+      foreach ($cand in $p.Value) {
+         $partes = $cand.Split('@'); $caminho = $partes[0]; $tam = if ($partes.Count -gt 1) { $partes[1] } else { '' }
+         foreach ($zip in $ordem) {
+            $bmp = Read-Bitmap $zip $caminho
+            if ($null -eq $bmp) { continue }
+            if ($tam -and "$($bmp.Width)x$($bmp.Height)" -ne $tam) { $bmp.Dispose(); continue }
+            [void]$sb.Append("""$($p.Name)"":""$(Get-DataUrl $bmp)"",`n")
+            $bmp.Dispose(); $feitos[$p.Name] = 1; $achou = $true; break
+         }
+         if ($achou) { break }
       }
+      if (-not $achou) { Write-Host "  (sem textura para $($p.Name))" }
    }
 }
-finally { $zip.Dispose() }
+finally { $zips | ForEach-Object { $_.Dispose() } }
 [void]$sb.Append("};`n")
 
 if (Test-Path $Skin) {
@@ -112,4 +108,4 @@ if (Test-Path $Skin) {
 } else { Write-Host "Skin não encontrada ($Skin): o site usa a skin desenhada por código." }
 
 [IO.File]::WriteAllText($SAIDA, $sb.ToString(), (New-Object Text.UTF8Encoding($false)))
-Write-Host "$total texturas -> $SAIDA ($([math]::Round((Get-Item $SAIDA).Length / 1KB)) KB)"
+Write-Host "$($feitos.Count) texturas -> $SAIDA ($([math]::Round((Get-Item $SAIDA).Length / 1KB)) KB)"
