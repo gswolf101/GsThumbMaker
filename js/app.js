@@ -57,7 +57,7 @@
   const base = (type, name) => ({ id: newId(), type, name, visible: true, opacity: 1, fx: defaultFx() });
   const mkBackdrop = (style = 'ceu') => ({ ...base('backdrop', 'Fundo'), style, c1: '#4f9ff2', c2: '#d9f3ff', clouds: true, sun: true, seed: 7, img: null, imgBlur: 0, dim: 0 });
   const t3 = () => ({ x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, scale: 1 });
-  const mkPlayer = (skin = null, name = 'Wolf') => ({ ...base('player', name), ...t3(), skin, slim: skin ? false : DEFAULT_SLIM, hurt: false, pose: fullPose({}), held: { r: '', l: '' }, heldAngle: 0, heldScale: 0.85 });
+  const mkPlayer = (skin = null, name = 'Wolf') => ({ ...base('player', name), ...t3(), skin, slim: skin ? false : DEFAULT_SLIM, hurt: false, pose: fullPose({}), held: { r: '', l: '' }, heldAngle: 0, heldScale: 0.85, heldTwist: { r: 0, l: 0 } });
   const mkStructure = (blocks, name = 'Construção') => ({ ...base('structure', name), ...t3(), blocks });
 
   // ---------------- Natureza pronta: árvores e planície ----------------
@@ -120,7 +120,7 @@
     for (const k of m.posable) o[k] = (extra[k] || (m.pose && m.pose[k]) || [0, 0, 0]).slice();
     return o;
   }
-  const mkMob = id => ({ ...base('mob', MOBS.D[id].name), ...t3(), mob: id, hurt: false, pose: mobPose(id), held: { r: '', l: '' }, heldAngle: 0, heldScale: 0.85 });
+  const mkMob = id => ({ ...base('mob', MOBS.D[id].name), ...t3(), mob: id, hurt: false, pose: mobPose(id), held: { r: '', l: '' }, heldAngle: 0, heldScale: 0.85, heldTwist: { r: 0, l: 0 } });
   const mkItem3D = id => ({ ...base('item3d', (PX.item(id) || { name: id }).name), ...t3(), item: id });
   // partes que dá pra girar no "Editar pose"
   const posableOf = L => L.type === 'player' ? PARTS : L.type === 'mob' ? mobDef(L).posable : [];
@@ -904,6 +904,7 @@
       L.fx = Object.assign(defaultFx(), L.fx || {});
       if (L.type === 'player') L.pose = fullPose(L.pose || {});
       if (L.type === 'mob') { if (!MOBS.D[L.mob]) L.mob = 'zombie'; L.pose = mobPose(L.mob, L.pose || {}); L.held = L.held || { r: '', l: '' }; }
+      if ((L.type === 'player' || L.type === 'mob') && !(L.heldTwist && typeof L.heldTwist === 'object')) L.heldTwist = { r: 0, l: 0 };
     }
     sel = null; buildMode = false;
   }
@@ -1583,7 +1584,7 @@
     const mirror = () => {
       const p = L.pose, sw = (a, b) => { const t = p[a]; p[a] = [p[b][0], -p[b][1], -p[b][2]]; p[b] = [t[0], -t[1], -t[2]]; };
       sw('rArm', 'lArm'); sw('rLeg', 'lLeg'); p.head = [p.head[0], -p.head[1], -p.head[2]];
-      L.held = { r: L.held.l, l: L.held.r }; changed(true);
+      L.held = { r: L.held.l, l: L.held.r }; L.heldTwist = { r: L.heldTwist.l, l: L.heldTwist.r }; changed(true);
     };
     box.append(
       h('button', { class: 'primary big', onclick: enterEdit }, '✎ Editar pose', h('small', {}, 'girar braços, pernas, cabeça e trocar itens')),
@@ -1592,7 +1593,7 @@
         h('div', { class: 'btns' }, btn('Arquivo…', () => applySkinFile(L)), btn('Minha skin (padrão)', () => { L.skin = null; L.slim = DEFAULT_SLIM; changed(true); })),
         check('Braços finos (modelo slim)', L, 'slim'), check('Levando dano (vermelho)', L, 'hurt')),
       card('Itens na mão', false, choose('Mão direita', L.held, 'r', itemOptions()), choose('Mão esquerda', L.held, 'l', itemOptions()),
-        slider('Ângulo do item', L, 'heldAngle', -180, 180, 1), slider('Tamanho do item', L, 'heldScale', 0.3, 2, 0.05)),
+        slider('Ângulo do item', L, 'heldAngle', -180, 180, 1), slider('Virar item (dir.)', L.heldTwist, 'r', -180, 180, 1), slider('Virar item (esq.)', L.heldTwist, 'l', -180, 180, 1), slider('Tamanho do item', L, 'heldScale', 0.3, 2, 0.05)),
       transform3D(L));
   }
   // painel do modo "Editar pose": escolhe a parte e mostra os controles dela
@@ -1619,7 +1620,7 @@
         h('div', { class: 'held-now' }, it ? h('img', { src: spriteURL(cur) }) : null, h('span', {}, it ? it.name : 'Mão vazia'),
           cur ? btn('Tirar', () => { L.held[side] = ''; changed(true); }) : null),
         itemPicker(id => { L.held[side] = id; changed(true); }, cur),
-        slider('Ângulo do item', L, 'heldAngle', -180, 180, 1), slider('Tamanho do item', L, 'heldScale', 0.3, 2, 0.05)));
+        slider('Ângulo do item', L, 'heldAngle', -180, 180, 1), slider('Virar item', L.heldTwist, side, -180, 180, 1), slider('Tamanho do item', L, 'heldScale', 0.3, 2, 0.05)));
     }
   }
   function mobGrid(onPick, active) {
@@ -1634,7 +1635,7 @@
       card('Trocar mob', false, mobGrid(id => { L.mob = id; L.name = MOBS.D[id].name; L.pose = mobPose(id); changed(true); }, L.mob)),
       sec('Aparência', check('Levando dano (vermelho)', L, 'hurt')),
       m.held ? card('Itens na mão', false, choose('Mão direita', L.held, 'r', itemOptions()), choose('Mão esquerda', L.held, 'l', itemOptions()),
-        slider('Ângulo do item', L, 'heldAngle', -180, 180, 1), slider('Tamanho do item', L, 'heldScale', 0.3, 2, 0.05)) : null,
+        slider('Ângulo do item', L, 'heldAngle', -180, 180, 1), slider('Virar item (dir.)', L.heldTwist, 'r', -180, 180, 1), slider('Virar item (esq.)', L.heldTwist, 'l', -180, 180, 1), slider('Tamanho do item', L, 'heldScale', 0.3, 2, 0.05)) : null,
       transform3D(L));
   }
   function item3dInspector(box, L) {
@@ -1902,7 +1903,12 @@
   }
   if (qs.get('mob')) for (const id of qs.get('mob').split(',')) place3D(mkMob(id));
   if (qs.get('item3d')) for (const id of qs.get('item3d').split(',')) place3D(mkItem3D(id));
-  if (qs.get('held')) { const L = S.layers.find(l => l.type === 'player'); L.held.r = qs.get('held'); L.pose.rArm = [-25, 0, 0]; changed(true); }
+  if (qs.get('held')) { // #held=iron_spear ou #held=l:iron_spear (mão esquerda, braço pra cima)
+    const L = S.layers.find(l => l.type === 'player'), [side, id] = qs.get('held').includes(':') ? qs.get('held').split(':') : ['r', qs.get('held')];
+    L.held[side] = id; L.pose[side + 'Arm'] = side === 'l' ? [0, 0, 150] : [-25, 0, 0];
+    if (qs.get('twist')) L.heldTwist[side] = +qs.get('twist');
+    changed(true);
+  }
   if (qs.get('plains')) addPlains(+qs.get('plains') || 15);
   // #posedrag=rArm,dx,dy: simula pegar a parte do jogador selecionado e arrastar (dx,dy em pixels do documento)
   if (qs.get('posedrag')) {

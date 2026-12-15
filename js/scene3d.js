@@ -223,19 +223,21 @@ const R3 = (() => {
     return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true }));
   }
 
-  function attachHeld(armGroup, it, angle, scale, left) {
+  // twist (graus): vira o item em volta do braço, ex.: lança apontando pro lado em vez de pra frente
+  function attachHeld(armGroup, it, angle, scale, left, twist = 0) {
+    const tw = THREE.MathUtils.degToRad(twist) * (left ? -1 : 1);
     if (it.def && it.def.model === 'shield') {
       // escudo: na frente da mão, de frente para onde o personagem olha
       const s = shieldModel(it.def.tex);
       s.position.set((left ? 1 : -1) * 1 * P, -8 * P, 3 * P);
-      s.rotation.z = THREE.MathUtils.degToRad(angle);
+      s.rotation.set(0, tw, THREE.MathUtils.degToRad(angle));
       s.scale.setScalar(scale / 0.85);
       armGroup.add(s);
       return;
     }
     const holder = new THREE.Group();
     holder.position.set(0, -9 * P, 0);
-    holder.rotation.y = -Math.PI / 2;
+    holder.rotation.y = -Math.PI / 2 + tw;
     const spin = new THREE.Group();
     spin.rotation.z = THREE.MathUtils.degToRad(angle - 30);
     spin.scale.setScalar(scale);
@@ -268,8 +270,8 @@ const R3 = (() => {
     let e = entries.get(L.id);
     if (!e) { e = makeScene(); e.root = null; e.key = ''; entries.set(L.id, e); }
     let key;
-    if (L.type === 'player') key = JSON.stringify([gen, L.skin, ctx.skinReady(L), L.slim, L.hurt, L.held, L.heldAngle, L.heldScale]);
-    else if (L.type === 'mob') key = JSON.stringify([gen, L.mob, L.hurt, L.held, L.heldAngle, L.heldScale]);
+    if (L.type === 'player') key = JSON.stringify([gen, L.skin, ctx.skinReady(L), L.slim, L.hurt, L.held, L.heldAngle, L.heldScale, L.heldTwist]);
+    else if (L.type === 'mob') key = JSON.stringify([gen, L.mob, L.hurt, L.held, L.heldAngle, L.heldScale, L.heldTwist]);
     else if (L.type === 'item3d') key = JSON.stringify([gen, L.item]);
     else key = gen + JSON.stringify(L.blocks);
     if (key !== e.key) {
@@ -279,7 +281,7 @@ const R3 = (() => {
         for (const side of ['r', 'l']) {
           const id = L.held && L.held[side];
           const it = id && p.parts[side + 'Arm'] && ctx.item(id);
-          if (it) attachHeld(p.parts[side + 'Arm'], it, L.heldAngle || 0, L.heldScale || 0.85, side === 'l');
+          if (it) attachHeld(p.parts[side + 'Arm'], it, L.heldAngle || 0, L.heldScale || 0.85, side === 'l', (L.heldTwist && L.heldTwist[side]) || 0);
         }
       };
       if (L.type === 'player') {
