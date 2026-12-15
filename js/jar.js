@@ -62,7 +62,7 @@ const JAR = (() => {
   const MIRRORS = ['https://cdn.jsdelivr.net/gh/InventivetalentDev/minecraft-assets@{v}/assets/minecraft/textures/',
     'https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/{v}/assets/minecraft/textures/'];
   const NEW = '26.4', OLD = '1.20.1'; // OLD: mobs que mudaram de formato nas versões novas
-  const ONLINE_TAG = 'online-' + NEW + '-1';
+  const ONLINE_TAG = 'online-' + NEW + '-2'; // mudar o número faz quem já visitou baixar de novo (ex.: mob novo)
   async function fetchTex(ver, path) {
     for (const m of MIRRORS) {
       try {

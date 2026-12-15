@@ -69,6 +69,23 @@ const MOBS = (() => {
     return p;
   }
 
+  // cavalo (textura 64x64): pescoço+cabeça numa parte só, inclinada 30° pra frente por padrão (pose editável)
+  function horse() {
+    const legH = (x, z, mirror) => ({ pivot: [x, 14, z], boxes: [box(48, 21, mirror ? -3 : -1, -1.01, z < 0 ? -1.9 : -1, 4, 11, 4, 0, mirror)] });
+    return {
+      head: { pivot: [0, 4, -12], boxes: [
+        box(0, 13, -3, -11, -2, 6, 5, 7),            // cabeça
+        box(0, 35, -2.05, -6, -2, 4, 12, 7),          // pescoço
+        box(56, 36, -1, -11, 5.01, 2, 16, 2),         // crina
+        box(0, 25, -2, -11, -7, 4, 5, 5),             // focinho
+        box(19, 16, 0.55, -13, 4, 2, 3, 1), box(19, 16, -2.55, -13, 4, 2, 3, 1)] }, // orelhas
+      body: { pivot: [0, 11, 5], boxes: [box(0, 32, -5, -8, -17, 10, 10, 22, 0.05)] },
+      tail: { pivot: [0, 6, 7], rot: [PI / 6, 0, 0], boxes: [box(42, 36, -1.5, 0, 0, 3, 14, 4)] },
+      lhLeg: legH(4, 7, true), rhLeg: legH(-4, 7, false), lfLeg: legH(4, -12, true), rfLeg: legH(-4, -12, false),
+    };
+  }
+  const HORSE = (id, name, fb) => ({ name, tex: ['mob/' + id], size: [64, 64], parts: horse(), posable: QUAD, pose: { head: [30, 0, 0] }, scale: 1.1, fb });
+
   const D = {
     zombie: { name: 'Zumbi', tex: ['mob/zombie'], size: [64, 64], parts: human64(), posable: HUMAN, held: true, pose: { rArm: [-90, 0, 0], lArm: [-90, 0, 0] }, fb: ['#4a7a3a', '#2a2a2a'] },
     husk: { name: 'Husk (zumbi do deserto)', tex: ['mob/husk'], size: [64, 64], parts: human64(), posable: HUMAN, held: true, pose: { rArm: [-90, 0, 0], lArm: [-90, 0, 0] }, fb: ['#9a8a5a', '#3a2a1a'] },
@@ -119,6 +136,9 @@ const MOBS = (() => {
         rfLeg: { pivot: [-2.5, 16, -4], boxes: [box(0, 18, 0, 0, -1, 2, 8, 2)] }, lfLeg: { pivot: [0.5, 16, -4], boxes: [box(0, 18, 0, 0, -1, 2, 8, 2)] },
         tail: { pivot: [-1, 12, 8], rot: [0.9, 0, 0], boxes: [box(9, 18, 0, 0, -1, 2, 8, 2)] },
       } },
+    horse: HORSE('horse', 'Cavalo', ['#7a4e2c', '#1a1008']),
+    horse_white: HORSE('horse_white', 'Cavalo branco', ['#e8e4dc', '#202020']),
+    horse_black: HORSE('horse_black', 'Cavalo preto', ['#26201c', '#6a6a6a']),
     villager: { name: 'Aldeão', tex: ['mob/villager'], size: [64, 64], posable: ['head', 'rLeg', 'lLeg'], fb: ['#b08060', '#3a7a3a'],
       parts: {
         head: { pivot: [0, 0, 0], boxes: [box(0, 0, -4, -10, -4, 8, 10, 8), box(32, 0, -4, -10, -4, 8, 10, 8, 0.5), box(24, 0, -1, -3, -6, 2, 4, 2)] },
