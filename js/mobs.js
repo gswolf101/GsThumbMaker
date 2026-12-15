@@ -84,7 +84,7 @@ const MOBS = (() => {
       lhLeg: legH(4, 7, true), rhLeg: legH(-4, 7, false), lfLeg: legH(4, -12, true), rfLeg: legH(-4, -12, false),
     };
   }
-  const HORSE = (id, name, fb) => ({ name, tex: ['mob/' + id], size: [64, 64], parts: horse(), posable: QUAD, pose: { head: [30, 0, 0] }, scale: 1.1, fb });
+  const HORSE = (id, name, fb) => ({ name, tex: ['mob/' + id], size: [64, 64], parts: horse(), posable: QUAD, pose: { head: [30, 0, 0] }, scale: 1.1, iconSide: true, fb });
 
   const D = {
     zombie: { name: 'Zumbi', tex: ['mob/zombie'], size: [64, 64], parts: human64(), posable: HUMAN, held: true, pose: { rArm: [-90, 0, 0], lArm: [-90, 0, 0] }, fb: ['#4a7a3a', '#2a2a2a'] },
@@ -184,6 +184,7 @@ const MOBS = (() => {
     const part = m.parts[m.icon || 'head'] || Object.values(m.parts)[0];
     const b = part && part.boxes[0]; if (!b) return null;
     const [u, v, , , , w, h, d] = b;
+    if (m.iconSide) return { x: u, y: v + d, w: d, h }; // lado da cabeça (cavalo: o olho fica do lado)
     return { x: u + d, y: v + d, w, h };
   }
   function textures(m) {
