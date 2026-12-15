@@ -17,7 +17,7 @@ Use o link acima, no computador ou no celular. Para usar sem internet, abra o `i
 - **Item na mão** em cada braço: espadas, ferramentas, escudo, poções e outros.
 - **Blocos** que se encaixam uns nos outros ao arrastar, e um modo para construir estruturas bloco a bloco.
 - **Natureza pronta**: árvores (carvalho, bétula, pinheiro, cerejeira) e planícies de 10×10, 15×15 e 20×20.
-- **Gizmo** com setas para mover (W) e anéis para girar (E).
+- **Gizmo** com setas para mover (G) e anéis para girar (R). A câmera anda com WASD, Espaço e Shift, como no Minecraft.
 - **Efeitos de luz**: brilho, raios, holofote, reflexo de lente, luz lateral, brilhinhos e vinheta, e climas para a cena 3D (dia, pôr do sol, noite, Nether…).
 - **Texto** com estilos de thumb, imagens, contorno, brilho e sombra em qualquer camada.
 - Painéis laterais recolhíveis e tela cheia (F).
@@ -42,10 +42,13 @@ Esse arquivo contém texturas da Mojang e fica fora do repositório: é só para
 
 | Tecla | Ação |
 | --- | --- |
-| W / E | mover / girar |
+| W A S D | andar com a câmera (como no Minecraft) |
+| Espaço / Shift | subir / descer a câmera |
+| Q / E | girar a câmera |
+| G / R | mover / girar o selecionado |
 | P | editar pose do jogador ou mob |
 | B | construir (estruturas) |
-| A / L | painel de ajustes / camadas |
+| I / L | painel de ajustes / camadas |
 | F | tela cheia |
 | Ctrl+Z / Ctrl+Y | desfazer / refazer |
 | Ctrl+D | duplicar |

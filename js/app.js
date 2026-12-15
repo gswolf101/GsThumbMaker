@@ -106,8 +106,15 @@
     return out;
   }
   // a planície vai por baixo da cena: a grama fica na altura do chão, e a câmera se afasta pra caber
-  function addPlains(N = 15) {
-    const L = mkStructure(plains(N), `Planície ${N}×${N}`); L.y = -1;
+  function addPlains(N = 15) { addGround(plains(N), `Planície ${N}×${N}`, N); }
+  // plataforma lisa de grama N×N, também por baixo da cena
+  function platform(N) {
+    const a = -Math.floor(N / 2), out = [];
+    for (let x = a; x < a + N; x++) for (let z = a; z < a + N; z++) out.push([x, 0, z, 'grass']);
+    return out;
+  }
+  function addGround(blocks, name, N) {
+    const L = mkStructure(blocks, name); L.y = -1;
     addLayer(L); S.layers.splice(S.layers.indexOf(L), 1);
     const at = S.layers.findIndex(l => l.type !== 'backdrop');
     S.layers.splice(at < 0 ? S.layers.length : at, 0, L);
@@ -796,11 +803,11 @@
         if (editPart) fb.append(b('↺ Zerar', () => { L.pose[editPart] = [0, 0, 0]; changed(true); }, '', 'Volta esta parte para a posição normal'));
         fb.append(sep(), b('✓ Concluir', exitEdit, 'primary', 'Sair da edição (Esc)'));
       } else if (is3D(L)) {
-        fb.append(b('✥ Mover', () => setGizmo('move'), gizmoMode === 'move' ? 'on' : '', 'Setas para mover (W)'),
-          b('⟳ Girar', () => setGizmo('rotate'), gizmoMode === 'rotate' ? 'on' : '', 'Anéis para girar (E)'), sep());
+        fb.append(b('✥ Mover', () => setGizmo('move'), gizmoMode === 'move' ? 'on' : '', 'Setas para mover (G)'),
+          b('⟳ Girar', () => setGizmo('rotate'), gizmoMode === 'rotate' ? 'on' : '', 'Anéis para girar (R)'), sep());
         if (posableOf(L).length) fb.append(b('✎ Editar pose', enterEdit, 'primary', 'Clique nas partes do corpo para girar cada uma (P)'), sep());
         else if (L.type === 'structure') fb.append(b(buildMode ? '▦ Construindo' : '▦ Construir', () => { buildMode = !buildMode; refreshInspector(); markDirty(); }, buildMode ? 'on' : '', 'Colocar e tirar blocos clicando (B)'), sep());
-        fb.append(b('⚙', () => setRight(true, 'props'), '', 'Ajustes (A)'), b('⧉', () => duplicate(L.id), '', 'Duplicar (Ctrl+D)'), b('🗑', () => removeLayer(L.id), '', 'Apagar (Del)'));
+        fb.append(b('⚙', () => setRight(true, 'props'), '', 'Ajustes (I)'), b('⧉', () => duplicate(L.id), '', 'Duplicar (Ctrl+D)'), b('🗑', () => removeLayer(L.id), '', 'Apagar (Del)'));
       } else {
         fb.append(b('⚙ Ajustes', () => setRight(true, 'props')), b('⧉ Duplicar', () => duplicate(L.id)), b('🗑 Apagar', () => removeLayer(L.id)));
       }
@@ -1231,9 +1238,40 @@
     }
   }, { passive: false });
 
+  // ---- câmera voando estilo Minecraft: WASD anda, Espaço sobe, Shift/C desce, Q/E giram ----
+  const flyKeys = new Set(), FLY = ['w', 'a', 's', 'd', ' ', 'c', 'q', 'e'];
+  let flyRaf = 0, flyT = 0, shiftHeld = false;
+  function flyStep(now) {
+    if (!flyKeys.size) { flyRaf = 0; saveSoon(); return; }
+    const dt = Math.min(0.05, (now - (flyT || now)) / 1000); flyT = now;
+    const c = S.cam, has = k => flyKeys.has(k);
+    const sp = Math.max(2, c.dist * 0.9) * dt;   // anda mais rápido quando está longe
+    const st = Math.sin(c.theta), ct = Math.cos(c.theta);
+    const fw = (has('w') ? 1 : 0) - (has('s') ? 1 : 0), rt = (has('d') ? 1 : 0) - (has('a') ? 1 : 0);
+    const up = (has(' ') ? 1 : 0) - (shiftHeld || has('c') ? 1 : 0);
+    c.tx += (-st * fw + ct * rt) * sp; c.tz += (-ct * fw - st * rt) * sp; c.ty += up * sp;
+    c.theta += ((has('q') ? 1 : 0) - (has('e') ? 1 : 0)) * 1.6 * dt;
+    markDirty();
+    flyRaf = requestAnimationFrame(flyStep);
+  }
+  function flyKey(e, down) {
+    const k = e.key === ' ' ? ' ' : e.key.toLowerCase();
+    if (k === 'shift') { shiftHeld = down; return false; }    // Shift sozinho não voa (Shift+arrastar continua igual)
+    if (!FLY.includes(k)) return false;
+    if (!down) { flyKeys.delete(k); return true; }
+    flyKeys.add(k);
+    if (!flyRaf) { flyT = 0; flyRaf = requestAnimationFrame(flyStep); }
+    return true;
+  }
+  document.addEventListener('keyup', e => flyKey(e, false));
+  window.addEventListener('blur', () => { flyKeys.clear(); shiftHeld = false; });
+
   document.addEventListener('keydown', e => {
     const tag = (e.target.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
+    if (!e.metaKey && !e.altKey && !(e.ctrlKey && e.key.length === 1) && flyKey(e, true)) {
+      e.preventDefault(); return;
+    }
     const L = selLayer(), k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
@@ -1248,12 +1286,12 @@
     }
     if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       if (k === 'f') { toggleFull(); return; }
-      if (k === 'a') { setRight(!(document.body.classList.contains('right-open') && rightView === 'props'), 'props'); return; }
+      if (k === 'i') { setRight(!(document.body.classList.contains('right-open') && rightView === 'props'), 'props'); return; }
       if (k === 'l') { setRight(!(document.body.classList.contains('right-open') && rightView === 'layers'), 'layers'); return; }
     }
     if (!L) return;
-    if (k === 'w' && is3D(L)) { setGizmo('move'); return; }
-    if (k === 'e' && is3D(L)) { setGizmo('rotate'); return; }
+    if (k === 'g' && is3D(L)) { setGizmo('move'); return; }
+    if (k === 'r' && is3D(L)) { setGizmo('rotate'); return; }
     if (k === 'p' && posableOf(L).length) { editing ? exitEdit() : enterEdit(); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); removeLayer(L.id); return; }
     if (k === 'b' && L.type === 'structure') { buildMode = !buildMode; refreshInspector(); markDirty(); return; }
@@ -1413,6 +1451,8 @@
         h('h4', {}, 'Construções prontas'),
         h('div', { class: 'btns' },
           btn('Plataforma 5×5', () => addLayer(mkStructure(clone(plat), 'Plataforma'))),
+          btn('Plataforma 10×10', () => addGround(platform(10), 'Plataforma 10×10', 10)),
+          btn('Plataforma 20×20', () => addGround(platform(20), 'Plataforma 20×20', 20)),
           btn('Ilha flutuante', () => addLayer(mkStructure(clone(island), 'Ilha'))),
           btn('Torre de TNT', () => addLayer(mkStructure([[0, 0, 0, 'tnt'], [0, 1, 0, 'tnt'], [0, 2, 0, 'tnt'], [1, 0, 0, 'tnt']], 'TNT'))),
           btn('Minérios', () => addLayer(mkStructure(clone(ores), 'Minérios')))),
@@ -1472,7 +1512,7 @@
       p.append(h('h3', {}, 'Efeitos de luz'), h('div', { class: 'muted' }, 'Entram por cima de tudo e clareiam a imagem. Arraste o centro no palco pra posicionar.'), kinds,
         h('h3', { style: 'margin-top:16px' }, 'Clima da cena 3D'), h('div', { class: 'muted' }, 'Muda a cor e a direção da luz em todos os jogadores e blocos.'),
         h('div', { class: 'btns' }, Object.keys(LIGHT_PRESETS).map(n => btn(n, () => { S.light = Object.assign(defaultLight(), LIGHT_PRESETS[n]); changed(true); toast('Clima: ' + n); }))),
-        h('div', { class: 'note' }, 'Ajuste fino (cores, contraluz, direção do sol): clique no vazio do palco e abra Ajustes (A) → "Luz da cena 3D".'));
+        h('div', { class: 'note' }, 'Ajuste fino (cores, contraluz, direção do sol): clique no vazio do palco e abra Ajustes (I) → "Luz da cena 3D".'));
     } else if (tab === 'bg') {
       const b = S.layers.find(l => l.type === 'backdrop');
       const grid = h('div', { class: 'btns' });
@@ -1910,6 +1950,11 @@
     changed(true);
   }
   if (qs.get('plains')) addPlains(+qs.get('plains') || 15);
+  if (qs.get('plat')) addGround(platform(+qs.get('plat')), 'Plataforma', +qs.get('plat'));
+  if (qs.get('fly')) {   // teste: fly=teclas,ms  (ex.: fly=wd,800)
+    const [keys, ms] = qs.get('fly').split(','), ev = (t, key) => document.dispatchEvent(new KeyboardEvent(t, { key, bubbles: true }));
+    setTimeout(() => { [...keys].forEach(k => ev('keydown', k === '_' ? ' ' : k)); setTimeout(() => [...keys].forEach(k => ev('keyup', k === '_' ? ' ' : k)), +ms || 800); }, 300);
+  }
   // #posedrag=rArm,dx,dy: simula pegar a parte do jogador selecionado e arrastar (dx,dy em pixels do documento)
   if (qs.get('posedrag')) {
     const [part, dx, dy] = qs.get('posedrag').split(','), L = S.layers.find(l => l.type === 'player');
