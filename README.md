@@ -116,6 +116,8 @@ O projeto é salvo sozinho no navegador. Ao voltar, ele está como você deixou.
 
 ## No celular
 
+**App para Android:** baixe o [GsThumbMaker.apk](https://github.com/gswolf101/GsThumbMaker/releases/latest) pelo celular, abra o arquivo e permita instalar apps de fontes desconhecidas. O app roda melhor que o navegador e salva as imagens em **Downloads/GsWolf**. Na primeira vez, precisa de internet para baixar as texturas. Para gerar o APK a partir do código, rode `android\build.ps1 -Version x.y.z` (precisa do Android SDK e do JDK).
+
 - O palco fica em cima e a barra de ícones embaixo. Os painéis abrem como uma gaveta.
 - **Um dedo** move o selecionado ou gira a câmera. **Dois dedos** dão zoom e movem a câmera.
 - Em telas bem estreitas, os botões viram só ícones.
