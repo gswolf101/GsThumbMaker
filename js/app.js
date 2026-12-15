@@ -311,8 +311,8 @@
     skinCanvas: L => getSkin(L.skin).canvas,
     skinReady: L => getSkin(L.skin).ready,
     item: id => {
-      const it = PX.item(id), c = it && PX.sprite(id);
-      return c ? { canvas: c, grip: it.grip || [c.width / 2, c.height / 2], def: it } : null;
+      const it = PX.item(id), c = it && (it.hand || PX.sprite(id)); // it.hand: textura própria pra segurar (lança)
+      return c ? { canvas: c, grip: (it.hand ? it.handGrip : it.grip) || [c.width / 2, c.height / 2], def: it } : null;
     },
   };
 
@@ -1097,7 +1097,9 @@
         if (st) {
           overlay.style.cursor = 'grabbing';
           drag.q0 = st.q0; drag.c = st.c;
-          drag.R = Math.max(Math.hypot(p.x - st.c.x, p.y - st.c.y), 70 * docPerCss());
+          // raio da "bola": no mínimo o tamanho da parte na tela (pegar perto da junta não deixa o giro nervoso)
+          const pb = R3.partBox(L, part, W(), H()), size = pb ? Math.max(pb[2] - pb[0], pb[3] - pb[1]) * 0.6 : 0;
+          drag.R = Math.max(Math.hypot(p.x - st.c.x, p.y - st.c.y), 70 * docPerCss(), size);
           drag.a = R3.arcPoint(p.x - st.c.x, p.y - st.c.y, drag.R);
         }
         markDirty(); return;
@@ -1900,6 +1902,7 @@
   }
   if (qs.get('mob')) for (const id of qs.get('mob').split(',')) place3D(mkMob(id));
   if (qs.get('item3d')) for (const id of qs.get('item3d').split(',')) place3D(mkItem3D(id));
+  if (qs.get('held')) { const L = S.layers.find(l => l.type === 'player'); L.held.r = qs.get('held'); L.pose.rArm = [-25, 0, 0]; changed(true); }
   if (qs.get('plains')) addPlains(+qs.get('plains') || 15);
   // #posedrag=rArm,dx,dy: simula pegar a parte do jogador selecionado e arrastar (dx,dy em pixels do documento)
   if (qs.get('posedrag')) {

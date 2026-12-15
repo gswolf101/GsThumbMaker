@@ -102,7 +102,30 @@ const R3 = (() => {
       lLeg: part([2, 12, 0], [0, -6, 0], [4, 12, 4], [16, 48], [0, 48], 0.25),
     };
     for (const [k, g] of Object.entries(parts)) g.userData.partName = k;
+    connectSkeleton(root, parts);
     return { root, parts };
+  }
+
+  // Esqueleto ligado: o tronco gira na cintura e leva junto cabeça e braços (as pernas ficam no quadril).
+  // A pose de cabeça/braços passa a ser relativa ao tronco, como num boneco articulado.
+  function connectSkeleton(root, parts) {
+    const body = parts.body;
+    if (!body || body.rotation.x || body.rotation.y || body.rotation.z) return; // tronco deitado (bichos de 4 patas): fica como está
+    const kids = ['head', 'rArm', 'lArm'].filter(k => parts[k] && parts[k].parent === body.parent);
+    if (!kids.length) return;
+    root.updateMatrixWorld(true);
+    // pivô do tronco: base das caixas dele (a cintura)
+    let minY = Infinity;
+    for (const m of body.children) {
+      if (!m.geometry) continue;
+      m.geometry.computeBoundingBox();
+      minY = Math.min(minY, m.geometry.boundingBox.min.y + m.position.y);
+    }
+    if (!isFinite(minY)) return;
+    body.position.y += minY;
+    for (const m of body.children) m.position.y -= minY;
+    body.updateMatrixWorld(true);
+    for (const k of kids) body.attach(parts[k]); // mantém onde estão, mas agora presos ao tronco
   }
 
   // ---------- Modelos no formato do Minecraft (mobs, escudo) ----------
@@ -150,6 +173,8 @@ const R3 = (() => {
       parts[name] = g; parent.add(g);
     };
     for (const [n, d] of Object.entries(m.parts)) make(n, d, body, true);
+    // mobs de pé com tronco que gira (zumbi, esqueleto, piglin, enderman...): esqueleto ligado igual ao jogador
+    if (m.posable.includes('body')) connectSkeleton(root, parts);
     return { root, parts };
   }
   // escudo: placa 12x22x1 + alça, centrado na origem, frente para +z

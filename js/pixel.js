@@ -624,6 +624,14 @@ xp_orb|Orbe de XP|misc/xp_orb`.split('\n').forEach(l => MC_ITEMS.push(l.trim().s
         if (!TEX[key]) continue;
         if (flags.includes('s')) { addShield(name, TEX[key]); continue; }
         ITEMS[id] = { id, name, make: () => TEX[key], grip: flags.includes('t') ? [3, 12] : null, glint: flags.includes('e'), _c: null };
+        // lança: na mão o jogo usa outra textura (32x32, comprida) com a ponta pro outro lado;
+        // espelha pra ficar igual às espadas (ponta em cima à direita) e segura no cabo
+        const hand = /_spear$/.test(tex) && TEX['mc:item/' + tex + '_in_hand'];
+        if (hand) {
+          const c = canvas(hand.width, hand.height), g = c.getContext('2d');
+          g.translate(hand.width, 0); g.scale(-1, 1); g.drawImage(hand, 0, 0);
+          Object.assign(ITEMS[id], { hand: c, handGrip: [Math.round(hand.width * 10 / 32), Math.round(hand.height * 21 / 32)] });
+        }
       }
       usingMC = true;
       return true;
@@ -679,7 +687,10 @@ xp_orb|Orbe de XP|misc/xp_orb`.split('\n').forEach(l => MC_ITEMS.push(l.trim().s
       const [, , side, top, bottom, front] = line.trim().split('|');
       for (const n of [side, top, bottom, front]) if (n) keys.add(T(n));
     }
-    for (const [, , tex] of MC_ITEMS) keys.add(tex.includes('/') ? tex : 'item/' + tex);
+    for (const [, , tex] of MC_ITEMS) {
+      keys.add(tex.includes('/') ? tex : 'item/' + tex);
+      if (/_spear$/.test(tex)) keys.add('item/' + tex + '_in_hand'); // lança na mão
+    }
     for (const k of ['block/grass_block_side_overlay', 'item/potion', 'item/potion_overlay']) keys.add(k);
     return [...keys].filter(k => /^(block|item)\//.test(k));
   }
