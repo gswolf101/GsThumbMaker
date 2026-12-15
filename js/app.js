@@ -66,7 +66,7 @@
     return o;
   }
   const mkMob = id => ({ ...base('mob', MOBS.D[id].name), ...t3(), mob: id, hurt: false, pose: mobPose(id), held: { r: '', l: '' }, heldAngle: 0, heldScale: 0.85 });
-  const mkItem3D = id => ({ ...base('item3d', PX.item(id).name), ...t3(), item: id });
+  const mkItem3D = id => ({ ...base('item3d', (PX.item(id) || { name: id }).name), ...t3(), item: id });
   // partes que dá pra girar no "Editar pose"
   const posableOf = L => L.type === 'player' ? PARTS : L.type === 'mob' ? mobDef(L).posable : [];
   const canHold = L => L.type === 'player' || (L.type === 'mob' && !!mobDef(L).held);
@@ -167,6 +167,16 @@
       JAR.save(raw);
       toast('Texturas do Minecraft carregadas! Ficam guardadas neste navegador.');
     } catch (e) { toast(e.message || 'Não consegui ler esse arquivo.'); }
+  }
+  async function downloadTextures(loud) {
+    if (loud) toast('Baixando as texturas do Minecraft…');
+    let shown = 0;
+    try {
+      const raw = await JAR.texturesOnline(f => { if (loud && f - shown >= 0.25 && f < 1) { shown = f; toast(`Baixando as texturas do Minecraft… ${Math.round(f * 100)}%`); } });
+      await useTextures(raw);
+      JAR.save(raw);
+      if (loud) toast('Texturas do Minecraft prontas!');
+    } catch (e) { if (loud) toast(e.message || 'Não consegui baixar as texturas.'); }
   }
   async function useTextures(raw) {
     await PX.loadMC(raw);
@@ -1361,7 +1371,7 @@
   // aviso quando o site está com as texturas desenhadas (sem as do jogo)
   function texNote() {
     if (PX.usingMC()) return '';
-    return h('div', { class: 'note' }, 'Texturas simplificadas. Pra usar as texturas reais do Minecraft, abra o .jar do seu jogo: ',
+    return h('div', { class: 'note' }, 'As texturas do Minecraft são baixadas sozinhas (precisa de internet). Se não carregarem, dá pra abrir o .jar do seu jogo: ',
       btn('Abrir .jar do Minecraft…', openJar, 'primary'));
   }
   async function addImageLayer(dataURL, name) {
@@ -1712,8 +1722,8 @@
   start();
   async function start() {
   // texturas: js/mc-textures.js (versão local) ou as guardadas de um .jar aberto antes
-  let usedMC = await PX.loadMC();
-  if (!usedMC && JAR.supported()) { const raw = await JAR.load(); if (raw) usedMC = await PX.loadMC(raw); }
+  let usedMC = await PX.loadMC(), cached = null;
+  if (!usedMC) { cached = await JAR.load(); if (cached) usedMC = await PX.loadMC(cached); }
   // skin padrão: a do arquivo de texturas; no site publicado, img/skin-padrao.png
   const skinURL = window.MC_SKIN || (location.protocol !== 'file:' ? 'img/skin-padrao.png' : null);
   if (skinURL) {
@@ -1731,6 +1741,10 @@
   refreshAll();
   commit();
   if (document.fonts) document.fonts.ready.then(() => { bumpAssets(); refreshInspectorSoon(); });
+  // sem texturas locais: baixa as do jogo em segundo plano (e de novo quando a versão do site muda)
+  if (!window.MC_TEX && (!cached || (String(cached.__source || '').startsWith('online-') && cached.__source !== JAR.ONLINE_TAG))) {
+    downloadTextures(!cached);
+  }
   // Atalhos de teste pela URL: #sel=2&tab=items&build=1
   const qs = new URLSearchParams(location.hash.slice(1));
   markRails();

@@ -22,9 +22,11 @@ Use o link acima, no computador ou no celular. Para usar sem internet, abra o `i
 - Painéis laterais recolhíveis e tela cheia (F).
 - **Celular**: palco em cima, painel em gaveta e barra de ícones embaixo; um dedo move ou gira, dois dedos dão zoom.
 
-## Texturas reais do Minecraft (opcional)
+## Texturas do Minecraft
 
-Sem configuração nenhuma, o editor usa texturas desenhadas por código. Para usar as texturas reais do jogo há dois caminhos:
+O site baixa sozinho as texturas do jogo na primeira visita, direto do navegador de quem usa, a partir de um espelho público dos arquivos do Minecraft ([InventivetalentDev/minecraft-assets](https://github.com/InventivetalentDev/minecraft-assets)). Elas ficam guardadas no navegador para as próximas visitas. Nenhuma textura da Mojang fica neste repositório. Sem internet, o editor usa texturas desenhadas por código.
+
+Também dá para usar as texturas do seu próprio jogo:
 
 1. **No próprio site:** na aba Blocos, Mobs ou Itens, clique em "Abrir .jar do Minecraft…" e escolha o `.jar` da versão instalada (por exemplo `%APPDATA%\.minecraft\versions\1.21.4\1.21.4.jar`). As texturas são lidas no seu navegador, não são enviadas para lugar nenhum, e ficam guardadas para a próxima visita.
 2. **Gerando um arquivo:** rode o script abaixo para criar `js/mc-textures.js`. Ele usa o jar mais novo e, se você tiver, o da 1.20.1 para os mobs que mudaram de formato depois.

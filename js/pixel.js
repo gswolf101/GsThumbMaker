@@ -571,7 +571,7 @@ xp_orb|Orbe de XP|misc/xp_orb`.split('\n').forEach(l => MC_ITEMS.push(l.trim().s
   // (window.MC_TEX, gerado pelo script, ou as texturas lidas de um .jar no navegador)
   function loadMC(raw = window.MC_TEX) {
     if (!raw || !Object.keys(raw).length) return Promise.resolve(false);
-    return Promise.all(Object.entries(raw).map(([k, v]) => toCanvas(v).then(c => [k, c]))).then(list => {
+    return Promise.all(Object.entries(raw).filter(([k]) => !k.startsWith('__')).map(([k, v]) => toCanvas(v).then(c => [k, c]))).then(list => {
       for (const k of Object.keys(TEX)) if (k.startsWith('mc:')) delete TEX[k];
       for (const k of Object.keys(iconCache)) delete iconCache[k];
       for (let [k, c] of list) {
@@ -670,5 +670,17 @@ xp_orb|Orbe de XP|misc/xp_orb`.split('\n').forEach(l => MC_ITEMS.push(l.trim().s
     return c;
   }
 
-  return { TEX, BLOCKS, ITEMS, TIERS, sprite, blockIcon, defaultSkin, rng, canvas, noise, loadMC, block, item: itemDef, usingMC: () => usingMC };
+  // texturas block/* e item/* que o editor realmente usa (pra baixar só essas no site publicado)
+  function mcKeys() {
+    const T = n => (n.includes('/') ? n : 'block/' + n), keys = new Set(Object.keys(TINTS));
+    for (const line of MC_BLOCKS.trim().split('\n')) {
+      const [, , side, top, bottom, front] = line.trim().split('|');
+      for (const n of [side, top, bottom, front]) if (n) keys.add(T(n));
+    }
+    for (const [, , tex] of MC_ITEMS) keys.add(tex.includes('/') ? tex : 'item/' + tex);
+    for (const k of ['block/grass_block_side_overlay', 'item/potion', 'item/potion_overlay']) keys.add(k);
+    return [...keys].filter(k => /^(block|item)\//.test(k));
+  }
+
+  return { TEX, BLOCKS, ITEMS, TIERS, sprite, blockIcon, defaultSkin, rng, canvas, noise, loadMC, mcKeys, block, item: itemDef, usingMC: () => usingMC };
 })();

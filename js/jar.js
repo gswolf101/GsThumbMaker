@@ -57,6 +57,43 @@ const JAR = (() => {
     return raw;
   }
 
+  // Site publicado: baixa as texturas direto de um espelho público dos arquivos do jogo
+  // (nada da Mojang fica no repositório; quem baixa é o navegador de quem usa).
+  const MIRRORS = ['https://cdn.jsdelivr.net/gh/InventivetalentDev/minecraft-assets@{v}/assets/minecraft/textures/',
+    'https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/{v}/assets/minecraft/textures/'];
+  const NEW = '26.4', OLD = '1.20.1'; // OLD: mobs que mudaram de formato nas versões novas
+  const ONLINE_TAG = 'online-' + NEW + '-1';
+  async function fetchTex(ver, path) {
+    for (const m of MIRRORS) {
+      try {
+        const r = await fetch(m.replace('{v}', ver) + path + '.png');
+        if (r.ok) return await r.blob();
+        if (r.status === 404) return null; // não existe nessa versão: nem tenta o outro espelho
+      } catch (e) { /* espelho fora do ar: tenta o próximo */ }
+    }
+    return null;
+  }
+  async function texturesOnline(onProgress) {
+    const raw = {}, jobs = [];
+    for (const k of PX.mcKeys()) jobs.push(async () => { raw[k] = await fetchTex(NEW, k) || await fetchTex(OLD, k); });
+    for (const [key, cands] of Object.entries(window.MC_PATHS || {})) jobs.push(async () => {
+      for (const cand of cands) {
+        const [path, size] = cand.split('@');
+        for (const ver of [OLD, NEW]) {
+          const blob = await fetchTex(ver, path);
+          if (blob && (!size || await sizeOf(blob) === size)) { raw[key] = blob; return; }
+        }
+      }
+    });
+    let next = 0, done = 0;
+    const worker = async () => { while (next < jobs.length) { await jobs[next++](); if (onProgress) onProgress(++done / jobs.length); } };
+    await Promise.all(Array.from({ length: 16 }, worker));
+    for (const k of Object.keys(raw)) if (!raw[k]) delete raw[k];
+    if (Object.keys(raw).length < 20) throw new Error('Não consegui baixar as texturas do Minecraft (sem internet?).');
+    raw.__source = ONLINE_TAG;
+    return raw;
+  }
+
   function db() {
     return new Promise((res, rej) => {
       const r = indexedDB.open(DB, 1);
@@ -79,5 +116,5 @@ const JAR = (() => {
   async function forget() {
     try { const d = await db(); d.transaction(STORE, 'readwrite').objectStore(STORE).delete(KEY); } catch (e) { /* nada guardado */ }
   }
-  return { texturesFromJars, save, load, forget, supported: () => typeof DecompressionStream !== 'undefined' };
+  return { texturesFromJars, texturesOnline, ONLINE_TAG, save, load, forget, supported: () => typeof DecompressionStream !== 'undefined' };
 })();
