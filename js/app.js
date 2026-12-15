@@ -1471,7 +1471,13 @@
   });
   for (const b of document.querySelectorAll('.panel-close')) b.addEventListener('click', () => b.dataset.close === 'left' ? setLeft(false) : setRight(false));
   // Tela cheia do navegador (o editor inteiro)
+  let appFull = false; // no app Android: tela cheia = esconder as barras do sistema
   function toggleFull() {
+    if (window.GsAndroid && GsAndroid.fullscreen) {
+      appFull = !document.body.classList.contains('fullscreen'); GsAndroid.fullscreen(appFull); // o Voltar do celular também sai
+      document.body.classList.toggle('fullscreen', appFull);
+      return;
+    }
     if (document.fullscreenElement) document.exitFullscreen();
     else document.documentElement.requestFullscreen().catch(() => toast('O navegador não deixou entrar em tela cheia.'));
   }
@@ -1920,9 +1926,24 @@
   // ---------------- Topo ----------------
   function stamp() { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; }
   function download(blob, name) {
+    if (window.GsAndroid) { saveAndroid(blob, name); return; }
     const a = h('a', { href: URL.createObjectURL(blob), download: name });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  // dentro do app Android (GsWolf Apps): o WebView não baixa blobs, então o arquivo vai em pedaços
+  // pela ponte GsAndroid e é salvo em Downloads/GsWolf
+  async function saveAndroid(blob, name) {
+    try {
+      const buf = new Uint8Array(await blob.arrayBuffer()), CH = 786432;
+      GsAndroid.begin(name, blob.type || 'application/octet-stream');
+      for (let i = 0; i < buf.length; i += CH) {
+        const sub = buf.subarray(i, i + CH); let s = '';
+        for (let j = 0; j < sub.length; j += 8192) s += String.fromCharCode.apply(null, sub.subarray(j, j + 8192));
+        GsAndroid.chunk(btoa(s));
+      }
+      toast('Salvo em ' + GsAndroid.end());
+    } catch (e) { toast('Não consegui salvar: ' + (e.message || e)); }
   }
   function exportImage(type) {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }

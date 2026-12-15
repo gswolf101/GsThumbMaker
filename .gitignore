@@ -4,3 +4,6 @@ js/mc-textures.js
 skin.png
 # vídeos de referência
 Exemplos/
+
+# APK gerado pelo android\build.ps1 (vai nos Releases do GitHub)
+android/build/
