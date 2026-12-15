@@ -59,6 +59,53 @@
   const t3 = () => ({ x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, scale: 1 });
   const mkPlayer = (skin = null, name = 'Wolf') => ({ ...base('player', name), ...t3(), skin, slim: skin ? false : DEFAULT_SLIM, hurt: false, pose: fullPose({}), held: { r: '', l: '' }, heldAngle: 0, heldScale: 0.85 });
   const mkStructure = (blocks, name = 'Construção') => ({ ...base('structure', name), ...t3(), blocks });
+
+  // ---------------- Natureza pronta: árvores e planície ----------------
+  // camada de folhas: raio r, sem os cantos (cut = quanto tirar da soma |dx|+|dz|)
+  function leafLayer(put, y, r, leaf, cut = 1) {
+    for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) if (Math.abs(x) + Math.abs(z) <= 2 * r - cut) put(x, y, z, leaf);
+  }
+  function tree(kind, ox = 0, y0 = 0, oz = 0) {
+    const cells = new Map(), log = kind + '_log', leaf = kind + '_leaves';
+    const put = (x, y, z, t) => { const k = (x + ox) + ',' + (y + y0) + ',' + (z + oz); if (!cells.has(k) || t === log) cells.set(k, [x + ox, y + y0, z + oz, t]); };
+    const trunk = { oak: 5, birch: 6, spruce: 6, cherry: 4 }[kind] || 5;
+    if (kind === 'spruce') {
+      leafLayer(put, 2, 2, leaf); leafLayer(put, 3, 1, leaf); leafLayer(put, 4, 2, leaf); leafLayer(put, 5, 1, leaf);
+      leafLayer(put, 6, 1, leaf, 1); put(0, 7, 0, leaf);
+    } else if (kind === 'cherry') {
+      leafLayer(put, 3, 3, leaf, 2); leafLayer(put, 4, 3, leaf, 2); leafLayer(put, 5, 2, leaf); leafLayer(put, 6, 1, leaf, 2);
+    } else {
+      const b = trunk - 2;
+      leafLayer(put, b, 2, leaf); leafLayer(put, b + 1, 2, leaf); leafLayer(put, b + 2, 1, leaf, 0); leafLayer(put, b + 3, 1, leaf, 2);
+    }
+    for (let y = 0; y < trunk; y++) put(0, y, 0, log);
+    return [...cells.values()];
+  }
+  function plains() {
+    const R = 7, out = [], hgt = {};
+    // morrinhos suaves
+    const hill = (x, z) => ((x - 3) ** 2 + (z + 2) ** 2 <= 5 ? 1 : 0) + ((x - 4) ** 2 + (z + 3) ** 2 <= 1 ? 1 : 0) + ((x + 4) ** 2 + (z - 4) ** 2 <= 2 ? 1 : 0);
+    for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) {
+      const h = hill(x, z); hgt[x + ',' + z] = h;
+      for (let y = 0; y < h; y++) out.push([x, y, z, 'dirt']);
+      out.push([x, h, z, 'grass']);
+    }
+    const on = (x, z) => hgt[x + ',' + z] + 1;
+    // árvores no fundo e nos lados, pra não tapar quem está no meio
+    out.push(...tree('oak', -4, on(-4, -4), -4), ...tree('birch', 2, on(2, -6), -6), ...tree('oak', 6, on(6, -3), -3), ...tree('birch', -6, on(-6, 3), 3));
+    // pedrinhas e um fardo de feno
+    out.push([3, 1, 3, 'cobblestone'], [4, 1, 3, 'mossy_cobblestone'], [-4, on(-4, 0), 0, 'hay_block']);
+    return out;
+  }
+  // a planície vai por baixo da cena: a grama fica na altura do chão, e a câmera se afasta pra caber
+  function addPlains() {
+    const L = mkStructure(plains(), 'Planície'); L.y = -1;
+    addLayer(L); S.layers.splice(S.layers.indexOf(L), 1);
+    const at = S.layers.findIndex(l => l.type !== 'backdrop');
+    S.layers.splice(at < 0 ? S.layers.length : at, 0, L);
+    if (S.cam.dist < 12) S.cam.dist = 12;
+    changed(true); refreshAll();
+  }
   const mobDef = L => MOBS.D[L.mob] || MOBS.D.zombie;
   function mobPose(id, extra = {}) {
     const m = MOBS.D[id] || MOBS.D.zombie, o = {};
@@ -1289,6 +1336,7 @@
       for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) island.push([x, 0, z, 'grass']);
       island.push([0, -1, 0, 'dirt'], [1, -1, 0, 'dirt'], [0, -1, 1, 'dirt'], [-1, -1, 0, 'dirt'], [0, -1, -1, 'dirt'], [0, -2, 0, 'stone']);
       const ores = [[0, 0, 0, 'diamond_ore'], [1, 0, 0, 'gold_ore'], [0, 0, 1, 'emerald_ore'], [1, 0, 1, 'stone'], [0, 1, 0, 'diamond_block'], [1, 1, 0, 'gold_block'], [0, 2, 0, 'emerald_block']];
+      const addPreset = (blocks, name) => { const nb = mkStructure(blocks, name), L = selLayer(); if (L && L.type === 'structure') stackOn(nb, L); addLayer(nb); };
       p.append(h('h3', {}, 'Blocos'), h('div', { class: 'muted' }, 'Clique pra adicionar. Com um bloco selecionado, o novo entra encaixado em cima dele.'), texNote(), grid,
         h('h4', {}, 'Construções prontas'),
         h('div', { class: 'btns' },
@@ -1296,6 +1344,14 @@
           btn('Ilha flutuante', () => addLayer(mkStructure(clone(island), 'Ilha'))),
           btn('Torre de TNT', () => addLayer(mkStructure([[0, 0, 0, 'tnt'], [0, 1, 0, 'tnt'], [0, 2, 0, 'tnt'], [1, 0, 0, 'tnt']], 'TNT'))),
           btn('Minérios', () => addLayer(mkStructure(clone(ores), 'Minérios')))),
+        h('h4', {}, 'Natureza'),
+        h('div', { class: 'btns' },
+          btn('🌳 Carvalho', () => addPreset(tree('oak'), 'Carvalho')),
+          btn('🌳 Bétula', () => addPreset(tree('birch'), 'Bétula')),
+          btn('🌲 Pinheiro', () => addPreset(tree('spruce'), 'Pinheiro')),
+          btn('🌸 Cerejeira', () => addPreset(tree('cherry'), 'Cerejeira')),
+          btn('🌾 Planície', addPlains)),
+        h('div', { class: 'muted' }, 'Com um bloco ou construção selecionado, a árvore entra em cima dele.'),
         h('div', { class: 'note' }, 'Encaixe: arraste um bloco até a face de outro e ele gruda ali (o jogador fica em pé em cima). Segure Ctrl pra arrastar solto. Pra montar vários blocos numa camada só: "Modo construir" (tecla B).'));
     } else if (tab === 'mobs') {
       p.append(h('h3', {}, 'Mobs'), h('div', { class: 'muted' }, 'Clique pra pôr na cena. Com um bloco selecionado, o mob entra em cima dele. Depois dá pra girar cabeça, braços e patas em "Editar pose".'),
@@ -1768,6 +1824,14 @@
   }
   if (qs.get('mob')) for (const id of qs.get('mob').split(',')) place3D(mkMob(id));
   if (qs.get('item3d')) for (const id of qs.get('item3d').split(',')) place3D(mkItem3D(id));
+  if (qs.get('plains')) addPlains();
+  if (qs.get('nat')) { // fila de árvores / planície sozinhas (teste)
+    const ids = qs.get('nat').split(','), n = ids.length;
+    S.layers = [S.layers.find(l => l.type === 'backdrop')]; sel = null;
+    Object.assign(S.cam, { tx: 0, ty: 3, tz: 0, dist: ids.includes('plains') ? 26 : 8 + n * 5, theta: 0.5, phi: 0.3 });
+    ids.forEach((k, i) => { const L = mkStructure(k === 'plains' ? plains() : tree(k), k); L.x = (i - (n - 1) / 2) * 7; S.layers.push(L); });
+    refreshAll();
+  }
   if (qs.get('fmt')) setDocSize(...qs.get('fmt').split('x').map(Number));
   if (qs.get('edit')) { enterEdit(); editPart = qs.get('edit'); refreshInspector(); markDirty(); }
   requestAnimationFrame(fitStage);

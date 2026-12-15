@@ -645,7 +645,9 @@ xp_orb|Orbe de XP|misc/xp_orb`.split('\n').forEach(l => MC_ITEMS.push(l.trim().s
     return c;
   }
   addShield('Escudo', shieldFallback());
-  const block = id => BLOCKS[id] || BLOCKS[BLOCK_ALIAS[id]] || BLOCKS.stone || BLOCKS.lucky;
+  // sem a textura exata (ex.: texturas simplificadas): tronco/folhas de qualquer madeira viram o genérico
+  const block = id => BLOCKS[id] || BLOCKS[BLOCK_ALIAS[id]] || BLOCKS[(/_log$/.test(id) && 'log') || (/_leaves$/.test(id) && 'leaves') || ''] ||
+    BLOCKS.stone || BLOCKS.lucky;
   const itemDef = id => ITEMS[id] || ITEMS[ITEM_ALIAS[id]] || null;
   function sprite(id) { const it = itemDef(id); if (!it) return null; return it._c || (it._c = it.make()); }
 

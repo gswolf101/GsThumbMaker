@@ -269,7 +269,11 @@ const R3 = (() => {
         e.root = buildItem3D(ctx.item(L.item));
       } else {
         const g = new THREE.Group();
+        // bloco cercado por blocos opacos nos 6 lados nunca aparece: nem cria
+        const solid = new Set(L.blocks.filter(b => !PX.block(b[3]).clear).map(b => b[0] + ',' + b[1] + ',' + b[2]));
+        const buried = (x, y, z) => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([a, b, c]) => solid.has((x + a) + ',' + (y + b) + ',' + (z + c)));
         for (const [x, y, z, type] of L.blocks) {
+          if (buried(x, y, z)) continue;
           const m = new THREE.Mesh(unitBox, blockMaterials(type));
           m.position.set(x, y + 0.5, z);
           m.userData.cell = [x, y, z];
