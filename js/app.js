@@ -81,29 +81,37 @@
     for (let y = 0; y < trunk; y++) put(0, y, 0, log);
     return [...cells.values()];
   }
-  function plains() {
-    const R = 7, out = [], hgt = {};
+  // planície N×N (10, 15 ou 20): o mesmo desenho, espalhado conforme o tamanho
+  function plains(N = 15) {
+    const a = -Math.floor(N / 2), b = a + N - 1, k = N / 15, out = [], hgt = {};
+    const P = (fx, fz) => [Math.round(fx * k), Math.round(fz * k)];
+    const inside = (x, z) => x >= a && x <= b && z >= a && z <= b;
     // morrinhos suaves
-    const hill = (x, z) => ((x - 3) ** 2 + (z + 2) ** 2 <= 5 ? 1 : 0) + ((x - 4) ** 2 + (z + 3) ** 2 <= 1 ? 1 : 0) + ((x + 4) ** 2 + (z - 4) ** 2 <= 2 ? 1 : 0);
-    for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) {
+    const hills = [[...P(3, -2), 5 * k * k], [...P(4, -3), 1], [...P(-4, 4), 2 * k * k], ...(N >= 20 ? [[...P(-5, -5), 3]] : [])];
+    const hill = (x, z) => hills.reduce((s, [hx, hz, r2]) => s + ((x - hx) ** 2 + (z - hz) ** 2 <= r2 ? 1 : 0), 0);
+    for (let x = a; x <= b; x++) for (let z = a; z <= b; z++) {
       const h = hill(x, z); hgt[x + ',' + z] = h;
       for (let y = 0; y < h; y++) out.push([x, y, z, 'dirt']);
       out.push([x, h, z, 'grass']);
     }
-    const on = (x, z) => hgt[x + ',' + z] + 1;
+    const on = (x, z) => (hgt[x + ',' + z] || 0) + 1;
     // árvores no fundo e nos lados, pra não tapar quem está no meio
-    out.push(...tree('oak', -4, on(-4, -4), -4), ...tree('birch', 2, on(2, -6), -6), ...tree('oak', 6, on(6, -3), -3), ...tree('birch', -6, on(-6, 3), 3));
+    const trees = [['oak', -4, -4], ['birch', 2, -6], ['oak', 6, -3], ['birch', -6, 3]];
+    if (N >= 20) trees.push(['spruce', -2, -7], ['oak', 7, 1], ['spruce', -7, -1], ['cherry', -6, -6]);
+    for (const [kind, fx, fz] of trees) { const [x, z] = P(fx, fz); if (inside(x, z)) out.push(...tree(kind, x, on(x, z), z)); }
     // pedrinhas e um fardo de feno
-    out.push([3, 1, 3, 'cobblestone'], [4, 1, 3, 'mossy_cobblestone'], [-4, on(-4, 0), 0, 'hay_block']);
+    for (const [t, fx, fz] of [['cobblestone', 3, 3], ['mossy_cobblestone', 4, 3], ['hay_block', -4, 0]]) {
+      const [x, z] = P(fx, fz); if (inside(x, z)) out.push([x, on(x, z), z, t]);
+    }
     return out;
   }
   // a planície vai por baixo da cena: a grama fica na altura do chão, e a câmera se afasta pra caber
-  function addPlains() {
-    const L = mkStructure(plains(), 'Planície'); L.y = -1;
+  function addPlains(N = 15) {
+    const L = mkStructure(plains(N), `Planície ${N}×${N}`); L.y = -1;
     addLayer(L); S.layers.splice(S.layers.indexOf(L), 1);
     const at = S.layers.findIndex(l => l.type !== 'backdrop');
     S.layers.splice(at < 0 ? S.layers.length : at, 0, L);
-    if (S.cam.dist < 12) S.cam.dist = 12;
+    S.cam.dist = Math.max(S.cam.dist, 4 + N * 0.55);
     changed(true); refreshAll();
   }
   const mobDef = L => MOBS.D[L.mob] || MOBS.D.zombie;
@@ -286,10 +294,17 @@
   // ---------------- Compositor ----------------
   const view = $('#view'), overlay = $('#overlay');
   const vctx = view.getContext('2d'), octx = overlay.getContext('2d');
-  const bufs = {}, layerBufs = new Map();
-  function sized(c) { if (c.width !== W() || c.height !== H()) { c.width = W(); c.height = H(); } return c; }
-  const buf = n => sized(bufs[n] || (bufs[n] = PX.canvas(W(), H())));
-  const lbuf = id => { let c = layerBufs.get(id); if (!c) layerBufs.set(id, c = PX.canvas(W(), H())); return sized(c); };
+  const bufs = {};
+  // RS = escala do desenho na tela: a prévia usa a resolução que o palco realmente mostra
+  // (ex.: Shorts 1080x1920 num palco de 450px desenha ~4x menos pixels). Exportar sempre usa 1.
+  let RS = 1;
+  const SW = () => Math.max(1, Math.round(W() * RS)), SH = () => Math.max(1, Math.round(H() * RS));
+  function sized(c) { if (c.width !== SW() || c.height !== SH()) { c.width = SW(); c.height = SH(); } return c; }
+  const buf = n => sized(bufs[n] || (bufs[n] = PX.canvas(SW(), SH())));
+  function setRS(v) {
+    if (v === RS) return;
+    RS = v; R3.resize(SW(), SH()); markDirty();
+  }
 
   const ctx3d = {
     light: S.light,
@@ -310,39 +325,61 @@
   function bumpAssets() { assetGen++; markDirty(); }
   const layerCache = new Map(); // id -> { key, src, fin, out }
   const overlaps = (a, b) => !a || !b || !(a[2] < b[0] || b[2] < a[0] || a[3] < b[1] || b[3] < a[1]);
-  function layerImage(L, key, draw) {
+  // rect = [x, y, w, h] em pixels do canvas: a área que a camada ocupa (com folga pros efeitos).
+  // Só ela é desenhada, recebe efeitos e é copiada pra tela.
+  function layerImage(L, key, draw, rect) {
     let e = layerCache.get(L.id);
-    if (!e) layerCache.set(L.id, e = { key: null, src: PX.canvas(W(), H()), fin: PX.canvas(W(), H()), out: null });
-    if (e.key === key) return e.out;
+    if (!e) layerCache.set(L.id, e = { key: null, src: PX.canvas(SW(), SH()), fin: PX.canvas(SW(), SH()), out: null, rect: null });
+    if (e.key === key) return e;
     sized(e.src); sized(e.fin);
-    draw(e.src);
-    e.out = (L.type === 'backdrop' || L.type === 'light') ? e.src : finish(e.src, L, e.fin);
+    e.rect = rect || [0, 0, SW(), SH()];
+    draw(e.src, e.rect);
+    e.out = (L.type === 'backdrop' || L.type === 'light') ? e.src : finish(e.src, L, e.fin, e.rect);
     e.key = key;
-    return e.out;
+    return e;
+  }
+  // folga em volta do objeto pros efeitos (contorno, brilho, sombra, desfoque), em pixels do documento
+  function fxMargin(L) {
+    const fx = L.fx; let m = 4;
+    if (fx.outline.on) m += fx.outline.w;
+    if (fx.glow.on) m += fx.glow.size * 3;
+    if (fx.shadow.on) m += Math.max(Math.abs(fx.shadow.x), Math.abs(fx.shadow.y)) + fx.shadow.blur * 3;
+    if (fx.adj.blur > 0) m += fx.adj.blur * 3;
+    return m;
+  }
+  let noCrop = false; // só pra medir (#perf)
+  function screenRect(b, m) {
+    if (!b || noCrop) return [0, 0, SW(), SH()];
+    const x0 = Math.max(0, Math.floor((b[0] - m) * RS)), y0 = Math.max(0, Math.floor((b[1] - m) * RS));
+    const x1 = Math.min(SW(), Math.ceil((b[2] + m) * RS)), y1 = Math.min(SH(), Math.ceil((b[3] + m) * RS));
+    return [x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0)];
   }
 
   function render() {
     if (rafOv) { cancelAnimationFrame(rafOv); rafOv = 0; }
+    sized(view);
     R3.updateCamera(S.cam);
     ctx3d.light = S.light;
-    const tail = '|' + W() + 'x' + H() + '|' + assetGen;
+    const tail = '|' + SW() + 'x' + SH() + '|' + assetGen;
     // camadas 3D: cada uma só precisa da profundidade das outras que cruzam com ela na tela
     const vis3d = S.layers.filter(l => l.visible && is3D(l)), box = new Map(), js = new Map();
     for (const L of vis3d) { R3.prepare(L, ctx3d); box.set(L.id, R3.screenBox(L, W(), H())); js.set(L.id, JSON.stringify(L)); }
     const scene = JSON.stringify([S.cam, S.light]) + tail;
-    vctx.clearRect(0, 0, W(), H());
+    vctx.clearRect(0, 0, view.width, view.height);
     for (const L of S.layers) {
       if (!L.visible) continue;
-      let out;
+      let e;
       if (is3D(L)) {
         const others = vis3d.filter(o => o !== L && overlaps(box.get(L.id), box.get(o.id)));
         const key = scene + js.get(L.id) + others.map(o => js.get(o.id)).join('');
-        out = layerImage(L, key, c => R3.render(L, c, ctx3d, others));
-      } else out = layerImage(L, JSON.stringify(L) + tail, c => drawContent(L, c));
+        e = layerImage(L, key, (c, r) => R3.render(L, c, ctx3d, others, r), screenRect(box.get(L.id), fxMargin(L)));
+      } else e = layerImage(L, JSON.stringify(L) + tail, c => drawContent(L, c));
+      const [x, y, w, h] = e.rect;
+      if (w <= 0 || h <= 0) continue;
       vctx.save();
       vctx.globalAlpha = L.opacity;
       if (L.type === 'light') vctx.globalCompositeOperation = L.blend || 'screen';
-      vctx.drawImage(out, 0, 0);
+      vctx.drawImage(e.out, x, y, w, h, x, y, w, h);
       vctx.restore();
     }
     drawOverlay();
@@ -352,6 +389,7 @@
     const g = c.getContext('2d');
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, c.width, c.height);
+    g.setTransform(RS, 0, 0, RS, 0, 0); // desenha em pixels do documento
     if (L.type === 'backdrop') drawBackdrop(g, L);
     else if (L.type === 'text') drawText(g, L);
     else if (L.type === 'item') drawItem(g, L);
@@ -387,7 +425,7 @@
       radial(g, L.x, L.y, s * 0.3, [[0, rgba('#ffffff', a)], [0.4, rgba(c, a * 0.6)], [1, rgba(c, 0)]]);
     } else if (L.kind === 'beam') {
       const len = h * 1.8, top = s * 0.06, bot = s * L.spread * 1.2;
-      g.save(); g.translate(L.x, L.y); g.rotate(rad(L.rot)); g.filter = `blur(${Math.round(h / 60)}px)`;
+      g.save(); g.translate(L.x, L.y); g.rotate(rad(L.rot)); g.filter = `blur(${Math.round(h / 60 * RS)}px)`;
       const gr = g.createLinearGradient(0, 0, 0, len); gr.addColorStop(0, rgba(c, a)); gr.addColorStop(1, rgba(c, 0));
       g.fillStyle = gr; g.beginPath(); g.moveTo(-top, 0); g.lineTo(top, 0); g.lineTo(bot, len); g.lineTo(-bot, len); g.closePath(); g.fill();
       g.restore(); g.filter = 'none';
@@ -421,61 +459,64 @@
     }
   }
 
-  function silhouette(src, color, name) {
+  // Efeitos: tudo trabalha só dentro de R = [x, y, w, h] (a área do objeto + folga), em pixels do canvas.
+  // Os buffers são compartilhados: fora de R podem ter sobra de outra camada, mas nada lê fora de R.
+  const blit = (g, src, R, dx = 0, dy = 0) => g.drawImage(src, R[0], R[1], R[2], R[3], R[0] + dx, R[1] + dy, R[2], R[3]);
+  function silhouette(src, color, name, R) {
     const c = buf(name), g = c.getContext('2d');
     g.globalCompositeOperation = 'source-over';
-    g.clearRect(0, 0, c.width, c.height);
-    g.drawImage(src, 0, 0);
+    g.clearRect(R[0], R[1], R[2], R[3]);
+    blit(g, src, R);
     g.globalCompositeOperation = 'source-in';
-    g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = color; g.fillRect(R[0], R[1], R[2], R[3]);
     g.globalCompositeOperation = 'source-over';
     return c;
   }
   // aplica os efeitos da camada; sem efeito nenhum, usa a imagem como está (sem cópia)
-  function finish(src, L, fin) {
+  function finish(src, L, fin, R = [0, 0, src.width, src.height]) {
     const fx = L.fx, a = fx.adj;
     if (!fx.outline.on && !fx.glow.on && !fx.shadow.on && a.bright === 100 && a.contrast === 100 && a.sat === 100 && !(a.blur > 0)) return src;
     const ctx = fin.getContext('2d');
     ctx.clearRect(0, 0, fin.width, fin.height);
-    composite(ctx, src, L);
+    if (R[2] > 0 && R[3] > 0) composite(ctx, src, L, R);
     return fin;
   }
-  function composite(ctx, src, L) {
-    const fx = L.fx, a = fx.adj;
+  function composite(ctx, src, L, R) {
+    const fx = L.fx, a = fx.adj, k = RS; // medidas dos efeitos são em pixels do documento
     let shape = src;
     if (a.bright !== 100 || a.contrast !== 100 || a.sat !== 100 || a.blur > 0) {
       const c = buf('adj'), g = c.getContext('2d');
-      g.clearRect(0, 0, c.width, c.height);
-      g.filter = `brightness(${a.bright}%) contrast(${a.contrast}%) saturate(${a.sat}%)` + (a.blur > 0 ? ` blur(${a.blur}px)` : '');
-      g.drawImage(src, 0, 0); g.filter = 'none';
+      g.clearRect(R[0], R[1], R[2], R[3]);
+      g.filter = `brightness(${a.bright}%) contrast(${a.contrast}%) saturate(${a.sat}%)` + (a.blur > 0 ? ` blur(${a.blur * k}px)` : '');
+      blit(g, src, R); g.filter = 'none';
       shape = c;
     }
     if (fx.outline.on && fx.outline.w > 0) {
-      const sil = silhouette(shape, fx.outline.color, 'sil');
+      const sil = silhouette(shape, fx.outline.color, 'sil', R);
       const c = buf('ol'), g = c.getContext('2d');
-      g.clearRect(0, 0, c.width, c.height);
-      const w = fx.outline.w;
+      g.clearRect(R[0], R[1], R[2], R[3]);
+      const w = fx.outline.w * k;
       for (const r of w > 3 ? [w, w * 0.5] : [w]) {
         const n = Math.max(12, Math.ceil(r * 2.2));
-        for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2; g.drawImage(sil, Math.cos(t) * r, Math.sin(t) * r); }
+        for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2; blit(g, sil, R, Math.cos(t) * r, Math.sin(t) * r); }
       }
-      g.drawImage(shape, 0, 0);
+      blit(g, shape, R);
       shape = c;
     }
     ctx.save();
     if (fx.shadow.on) {
-      const s = silhouette(shape, fx.shadow.color, 'sh');
+      const s = silhouette(shape, fx.shadow.color, 'sh', R);
       ctx.save(); ctx.globalAlpha = fx.shadow.alpha;
-      if (fx.shadow.blur > 0) ctx.filter = `blur(${fx.shadow.blur}px)`;
-      ctx.drawImage(s, fx.shadow.x, fx.shadow.y); ctx.restore();
+      if (fx.shadow.blur > 0) ctx.filter = `blur(${fx.shadow.blur * k}px)`;
+      blit(ctx, s, R, fx.shadow.x * k, fx.shadow.y * k); ctx.restore();
     }
     if (fx.glow.on) {
-      const s = silhouette(shape, fx.glow.color, 'gl');
-      ctx.save(); ctx.filter = `blur(${fx.glow.size}px)`;
-      for (let i = 0; i < fx.glow.str; i++) ctx.drawImage(s, 0, 0);
+      const s = silhouette(shape, fx.glow.color, 'gl', R);
+      ctx.save(); ctx.filter = `blur(${fx.glow.size * k}px)`;
+      for (let i = 0; i < fx.glow.str; i++) blit(ctx, s, R);
       ctx.restore();
     }
-    ctx.drawImage(shape, 0, 0);
+    blit(ctx, shape, R);
     ctx.restore();
   }
 
@@ -499,7 +540,7 @@
       const img = getImg(L.img);
       if (img) {
         const k = Math.max(w / img.width, h / img.height);
-        if (L.imgBlur > 0) g.filter = `blur(${L.imgBlur}px)`;
+        if (L.imgBlur > 0) g.filter = `blur(${L.imgBlur * RS}px)`;
         const pad = L.imgBlur * 2;
         g.drawImage(img, (w - img.width * k) / 2 - pad, (h - img.height * k) / 2 - pad, img.width * k + pad * 2, img.height * k + pad * 2);
         g.filter = 'none';
@@ -703,6 +744,8 @@
   }
 
   function drawOverlay() {
+    sized(overlay);
+    octx.setTransform(RS, 0, 0, RS, 0, 0); // desenha em pixels do documento
     octx.clearRect(0, 0, W(), H());
     const L = selLayer();
     if (!L || !L.visible || L.type === 'backdrop') { updateFloatbar(null); return; }
@@ -749,7 +792,7 @@
       const b = (label, on, cls, title) => h('button', { class: cls, title, onclick: e => { e.stopPropagation(); on(); } }, label);
       const sep = () => h('span', { class: 'fb-sep' });
       if (editing) {
-        fb.append(h('span', { class: 'fb-label' }, editPart ? PART_NAMES[editPart] : 'Clique numa parte do corpo'));
+        fb.append(h('span', { class: 'fb-label' }, editPart ? PART_NAMES[editPart] : 'Arraste uma parte do corpo'));
         if (editPart) fb.append(b('↺ Zerar', () => { L.pose[editPart] = [0, 0, 0]; changed(true); }, '', 'Volta esta parte para a posição normal'));
         fb.append(sep(), b('✓ Concluir', exitEdit, 'primary', 'Sair da edição (Esc)'));
       } else if (is3D(L)) {
@@ -786,8 +829,8 @@
 
   // ---------------- Tamanho do documento ----------------
   function applyDocSize() {
-    view.width = overlay.width = W(); view.height = overlay.height = H();
-    R3.resize(W(), H());
+    sized(view); sized(overlay);
+    R3.resize(SW(), SH());
     $('#docSize').value = W() + 'x' + H();
     for (const b of document.querySelectorAll('[data-format]')) b.classList.toggle('on', b.dataset.format === (H() > W() ? 'tall' : W() === H() ? 'square' : 'wide'));
     fitStage(); markDirty();
@@ -812,6 +855,9 @@
     const k = Math.max(0.01, Math.min((wrap.width - (small ? 16 : 40)) / W(), (wrap.height - (small ? 16 : 70)) / H()));
     $('#stage').style.width = Math.floor(W() * k) + 'px';
     $('#stage').style.height = Math.floor(H() * k) + 'px';
+    // prévia na resolução da tela (até 2x em telas de alta densidade), em degraus pra não refazer tudo à toa
+    const want = k * Math.min(window.devicePixelRatio || 1, 2);
+    setRS(Math.max(0.25, Math.min(1, Math.ceil(want * 8) / 8)));
   }
   window.addEventListener('resize', fitStage);
 
@@ -1014,7 +1060,7 @@
   overlay.addEventListener('pointercancel', e => { touchUp(e); drag = null; });
   overlay.addEventListener('contextmenu', e => e.preventDefault());
   overlay.addEventListener('pointerdown', e => {
-    overlay.setPointerCapture(e.pointerId);
+    try { overlay.setPointerCapture(e.pointerId); } catch (err) { /* evento sintético (teste) */ }
     if (e.pointerType === 'touch' && touchDown(e)) return;
     if (pinch) return;
     const p = docPt(e), L = selLayer();
@@ -1043,7 +1089,19 @@
     // 2º: editando a pose, clicar numa parte do jogador escolhe a parte
     if (editing && L) {
       const part = R3.pickPart(L, p.nx, p.ny);
-      if (part) { editPart = part; drag.mode = 'none'; refreshInspector(); markDirty(); return; }
+      if (part) {
+        // clicou numa parte: escolhe ela e, arrastando, ela gira em volta da junta seguindo o cursor
+        if (editPart !== part) { editPart = part; refreshInspector(); }
+        const st = R3.poseStart(L, part, W(), H());
+        drag.mode = st ? 'pose' : 'none'; drag.L = L; drag.part = part;
+        if (st) {
+          overlay.style.cursor = 'grabbing';
+          drag.q0 = st.q0; drag.c = st.c;
+          drag.R = Math.max(Math.hypot(p.x - st.c.x, p.y - st.c.y), 70 * docPerCss());
+          drag.a = R3.arcPoint(p.x - st.c.x, p.y - st.c.y, drag.R);
+        }
+        markDirty(); return;
+      }
       const other = hitTest(p);
       if (other && other.id !== L.id) { select(other.id); drag = null; return; }
       drag.mode = e.shiftKey ? 'pan' : 'orbit'; drag.keepSel = true;
@@ -1069,9 +1127,12 @@
     if (!drag) {
       if (e.pointerType === 'touch') return;
       // destaca a parte do gizmo sob o mouse
-      const g = currentGizmo(), gh = g && hitGizmo(g, docPt(e));
+      const p = docPt(e), g = currentGizmo(), gh = g && hitGizmo(g, p);
       const key = gh ? gh.type + gh.axis : '', old = gzHover ? gzHover.type + gzHover.axis : '';
-      if (key !== old) { gzHover = gh; overlay.style.cursor = gh ? 'pointer' : ''; markOverlay(); }
+      if (key !== old) { gzHover = gh; markOverlay(); }
+      // editando a pose: mãozinha em cima das partes que dá pra pegar e girar
+      const L = selLayer(), onPart = !gh && editing && L && R3.pickPart(L, p.nx, p.ny);
+      overlay.style.cursor = gh ? 'pointer' : onPart ? 'grab' : '';
       return;
     }
     const p = docPt(e), L = drag.L;
@@ -1095,6 +1156,14 @@
       return;
     }
     if (drag.mode === 'none') return;
+    if (drag.mode === 'pose') {
+      if (!drag.moved && Math.hypot(p.cx - drag.p0.cx, p.cy - drag.p0.cy) < 3) return;
+      drag.moved = true;
+      const b = R3.arcPoint(p.x - drag.c.x, p.y - drag.c.y, drag.R);
+      const v = R3.arcPose(L, drag.part, drag.q0, drag.a, b);
+      if (v) { L.pose[drag.part] = v; markDirty(); }
+      return;
+    }
     const dxC = p.cx - drag.last.cx, dyC = p.cy - drag.last.cy;
     if (!drag.moved && Math.hypot(p.cx - drag.p0.cx, p.cy - drag.p0.cy) < 4) return;
     drag.moved = true;
@@ -1350,7 +1419,9 @@
           btn('🌳 Bétula', () => addPreset(tree('birch'), 'Bétula')),
           btn('🌲 Pinheiro', () => addPreset(tree('spruce'), 'Pinheiro')),
           btn('🌸 Cerejeira', () => addPreset(tree('cherry'), 'Cerejeira')),
-          btn('🌾 Planície', addPlains)),
+          btn('🌾 Planície 10×10', () => addPlains(10)),
+          btn('🌾 Planície 15×15', () => addPlains(15)),
+          btn('🌾 Planície 20×20', () => addPlains(20))),
         h('div', { class: 'muted' }, 'Com um bloco ou construção selecionado, a árvore entra em cima dele.'),
         h('div', { class: 'note' }, 'Encaixe: arraste um bloco até a face de outro e ele gruda ali (o jogador fica em pé em cima). Segure Ctrl pra arrastar solto. Pra montar vários blocos numa camada só: "Modo construir" (tecla B).'));
     } else if (tab === 'mobs') {
@@ -1529,7 +1600,7 @@
   function poseEditor(box, L) {
     const chips = h('div', { class: 'chips' }, posableOf(L).map(k =>
       h('button', { class: k === editPart ? 'on' : '', onclick: () => { editPart = k; refreshInspector(); markDirty(); } }, PART_NAMES[k] || k)));
-    box.append(card('Editar pose', true, h('div', { class: 'muted' }, 'Toque/clique numa parte do corpo no palco (ou aqui) e arraste os anéis para girar. Esc solta a parte.'), chips,
+    box.append(card('Editar pose', true, h('div', { class: 'muted' }, 'Pegue uma parte do corpo no palco e arraste: ela gira na junta seguindo o mouse ou o dedo (pegue o braço pela mão pra mais controle). Os anéis e os controles abaixo servem pro ajuste fino. Esc solta a parte.'), chips,
       h('div', { class: 'btns' }, btn('✓ Concluir', exitEdit, 'primary'), btn('Zerar pose toda', () => applyPose(L, {})))));
     if (!editPart) {
       if (isHumanoid(L)) box.append(sec('Poses prontas', h('div', { class: 'btns' }, Object.keys(POSES).map(n => btn(n, () => applyPose(L, POSES[n]))))));
@@ -1733,9 +1804,14 @@
   }
   function exportImage(type) {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    // exporta sempre no tamanho cheio, mesmo que a prévia esteja em resolução menor
+    const previewRS = RS;
+    RS = 1; R3.resize(W(), H());
     render();
-    let src = view;
-    if (type === 'image/jpeg') { const c = PX.canvas(W(), H()), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W(), H()); g.drawImage(view, 0, 0); src = c; }
+    const src = PX.canvas(W(), H()), g = src.getContext('2d');
+    if (type === 'image/jpeg') { g.fillStyle = '#fff'; g.fillRect(0, 0, W(), H()); }
+    g.drawImage(view, 0, 0);
+    RS = previewRS; R3.resize(SW(), SH()); markDirty();
     src.toBlob(b => {
       download(b, `thumb-${stamp()}.${type === 'image/png' ? 'png' : 'jpg'}`);
       const mb = b.size / 1048576;
@@ -1824,7 +1900,39 @@
   }
   if (qs.get('mob')) for (const id of qs.get('mob').split(',')) place3D(mkMob(id));
   if (qs.get('item3d')) for (const id of qs.get('item3d').split(',')) place3D(mkItem3D(id));
-  if (qs.get('plains')) addPlains();
+  if (qs.get('plains')) addPlains(+qs.get('plains') || 15);
+  // #posedrag=rArm,dx,dy: simula pegar a parte do jogador selecionado e arrastar (dx,dy em pixels do documento)
+  if (qs.get('posedrag')) {
+    const [part, dx, dy] = qs.get('posedrag').split(','), L = S.layers.find(l => l.type === 'player');
+    select(L.id); enterEdit(); render();
+    const pb = R3.partBox(L, part, W(), H()), r = overlay.getBoundingClientRect();
+    const toC = (x, y) => ({ clientX: r.left + x * r.width / W(), clientY: r.top + y * r.height / H(), pointerId: 1, pointerType: 'mouse', button: 0, bubbles: true });
+    // procura um ponto que acerte a parte, do meio pra ponta
+    let x0 = (pb[0] + pb[2]) / 2, y0 = (pb[1] + pb[3]) / 2;
+    for (let t = 0.5; t <= 0.95; t += 0.05) {
+      for (let s = 0.2; s <= 0.8; s += 0.1) {
+        const x = pb[0] + (pb[2] - pb[0]) * s, y = pb[1] + (pb[3] - pb[1]) * t;
+        if (R3.pickPart(L, x / W() * 2 - 1, -(y / H() * 2 - 1)) === part) { x0 = x; y0 = y; }
+      }
+    }
+    overlay.dispatchEvent(new PointerEvent('pointerdown', toC(x0, y0)));
+    for (let i = 1; i <= 10; i++) overlay.dispatchEvent(new PointerEvent('pointermove', toC(x0 + dx * i / 10, y0 + dy * i / 10)));
+    overlay.dispatchEvent(new PointerEvent('pointerup', toC(x0 + +dx, y0 + +dy)));
+    $('.brand-sub').textContent = part + ' = ' + JSON.stringify(L.pose[part]);
+  }
+  // #perf=1: mede o tempo de desenho girando a câmera (mostra no topo)
+  if (qs.get('perf')) setTimeout(() => {
+    const n = 12, L = S.layers.find(l => l.type === 'player'), out = [];
+    const run = (label, crop) => {
+      noCrop = !crop;
+      const g = view.getContext('2d'), t0 = performance.now();
+      for (let i = 0; i < n; i++) { S.cam.theta += 0.02; L.x += 0.005; render(); g.getImageData(0, 0, 1, 1); } // getImageData: espera a GPU terminar
+      out.push(label + ' ' + ((performance.now() - t0) / n).toFixed(1) + 'ms');
+    };
+    run('recorte', true); run('inteiro', false); run('recorte', true); run('inteiro', false);
+    noCrop = false;
+    $('.brand-sub').textContent = `RS=${RS} · ` + out.join(' · ');
+  }, 1500);
   if (qs.get('nat')) { // fila de árvores / planície sozinhas (teste)
     const ids = qs.get('nat').split(','), n = ids.length;
     S.layers = [S.layers.find(l => l.type === 'backdrop')]; sel = null;

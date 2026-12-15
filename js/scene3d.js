@@ -21,6 +21,7 @@ const R3 = (() => {
     resize(w, h);
   }
   function resize(w, h) {
+    if (!renderer) return; // ainda não iniciado: init() acerta o tamanho
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -321,10 +322,17 @@ const R3 = (() => {
   }
   // `others`: as outras camadas 3D. Elas entram só na profundidade (sem cor), então o que estiver
   // na frente esconde esta camada como se fosse uma cena só, e cada camada continua com efeitos próprios.
-  function render(L, out, ctx, others = []) {
+  // rect = [x, y, w, h] em pixels do canvas: só essa área é desenhada e copiada (o resto fica vazio)
+  function render(L, out, ctx, others = [], rect = null) {
     const e = entryFor(L, ctx);
     applyTransform(L, e, ctx.light);
+    const dom = renderer.domElement, [x, y, w, h] = rect || [0, 0, dom.width, dom.height];
+    const g = out.getContext('2d');
+    g.clearRect(0, 0, out.width, out.height);
+    if (w <= 0 || h <= 0) return;
     renderer.autoClear = false;
+    renderer.setScissorTest(true);
+    renderer.setScissor(x, dom.height - y - h, w, h);
     renderer.clear();
     for (const O of others) {
       const oe = entryFor(O, ctx);
@@ -334,9 +342,34 @@ const R3 = (() => {
       colorWrite(oe.root, true);
     }
     renderer.render(e.scene, camera);
-    const g = out.getContext('2d');
-    g.clearRect(0, 0, out.width, out.height);
-    g.drawImage(renderer.domElement, 0, 0, out.width, out.height);
+    renderer.setScissorTest(false);
+    g.drawImage(dom, x, y, w, h, x, y, w, h);
+  }
+
+  // ---------- Pose arrastando a parte (arcball em volta do pivô) ----------
+  // ponto da "bola" virtual em volta do pivô, em direção do mundo. dx/dy: distância do cursor ao pivô na tela
+  function arcPoint(dx, dy, R) {
+    let x = dx / R, y = -dy / R, z = 0;
+    const l2 = x * x + y * y;
+    if (l2 <= 1) z = Math.sqrt(1 - l2); else { const l = Math.sqrt(l2); x /= l; y /= l; }
+    const { r, u } = cameraBasis(), f = new THREE.Vector3(); camera.getWorldDirection(f);
+    return new THREE.Vector3().addScaledVector(r, x).addScaledVector(u, y).addScaledVector(f, -z).normalize();
+  }
+  function poseStart(L, part, w, h) {
+    const o = targetObj(L, part); if (!o) return null;
+    o.updateMatrixWorld(true);
+    const p = new THREE.Vector3(); o.getWorldPosition(p);
+    return { q0: o.quaternion.clone(), c: toScreen(p, w, h) };
+  }
+  // gira a parte do jeito que a bola girou de `a` para `b`; devolve os ângulos novos (graus)
+  function arcPose(L, part, q0, a, b) {
+    const o = targetObj(L, part); if (!o) return null;
+    const qp = new THREE.Quaternion(); o.parent.getWorldQuaternion(qp);
+    const qw = new THREE.Quaternion().setFromUnitVectors(a, b);
+    const ql = qp.clone().invert().multiply(qw).multiply(qp).multiply(q0);
+    const eu = new THREE.Euler().setFromQuaternion(ql, 'XYZ');
+    const r = v => Math.round(THREE.MathUtils.radToDeg(v) * 10) / 10;
+    return [r(eu.x), r(eu.y), r(eu.z)];
   }
 
   // monta (se preciso) e posiciona a camada, sem desenhar: usado para medir e para o clique
@@ -382,6 +415,7 @@ const R3 = (() => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
       const v = new THREE.Vector3(x, y, z).project(camera);
+      if (!(v.z < 1 && v.z > -1)) return [-1e6, -1e6, 1e6, 1e6]; // parte atrás da câmera: vale a tela toda
       const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h;
       x0 = Math.min(x0, sx); y0 = Math.min(y0, sy); x1 = Math.max(x1, sx); y1 = Math.max(y1, sy);
     }
@@ -486,5 +520,5 @@ const R3 = (() => {
     return { r, u };
   }
 
-  return { init, reset, prepare, resize, updateCamera, render, drop, pick, planePoint, groundCell, screenBox, cameraBasis, spriteMesh, localToWorld, pickPart, gizmo, rotateBy, partBox };
+  return { init, reset, prepare, resize, updateCamera, render, drop, pick, planePoint, groundCell, screenBox, cameraBasis, spriteMesh, localToWorld, pickPart, gizmo, rotateBy, partBox, arcPoint, poseStart, arcPose };
 })();

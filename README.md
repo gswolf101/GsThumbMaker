@@ -11,11 +11,12 @@ Use o link acima, no computador ou no celular. Para usar sem internet, abra o `i
 ## O que dá para fazer
 
 - **Formato YouTube (16:9) ou Shorts (9:16)**, com troca por um clique no topo.
-- **Jogadores** com skin pelo nick do Minecraft ou por arquivo, poses prontas e **edição de pose**: clique em "Editar pose" (ou duplo clique no jogador) e depois no braço, na perna ou na cabeça para girar cada parte.
+- **Jogadores** com skin pelo nick do Minecraft ou por arquivo, poses prontas e **edição de pose**: clique em "Editar pose" (ou duplo clique no jogador), pegue o braço, a perna ou a cabeça e arraste: a parte gira na junta seguindo o mouse ou o dedo. Os anéis e os controles deslizantes servem para o ajuste fino.
 - **Mobs**: zumbi, esqueleto, creeper, enderman, aranha, porco, vaca, ovelha, galinha, lobo, aldeão, golem de ferro, slime, blaze, piglin e outros, com pose editável.
 - **Itens em 3D** na cena ou **em 2D** como figurinha, incluindo lança, maça e escudo.
 - **Item na mão** em cada braço: espadas, ferramentas, escudo, poções e outros.
 - **Blocos** que se encaixam uns nos outros ao arrastar, e um modo para construir estruturas bloco a bloco.
+- **Natureza pronta**: árvores (carvalho, bétula, pinheiro, cerejeira) e planícies de 10×10, 15×15 e 20×20.
 - **Gizmo** com setas para mover (W) e anéis para girar (E).
 - **Efeitos de luz**: brilho, raios, holofote, reflexo de lente, luz lateral, brilhinhos e vinheta, e climas para a cena 3D (dia, pôr do sol, noite, Nether…).
 - **Texto** com estilos de thumb, imagens, contorno, brilho e sombra em qualquer camada.
