@@ -17,6 +17,7 @@ Use o link acima, no computador ou no celular. Para usar sem internet, abra o `i
 - **Item na mão** em cada braço: espadas, ferramentas, escudo, poções e outros.
 - **Blocos** que se encaixam uns nos outros ao arrastar, e um modo para construir estruturas bloco a bloco.
 - **Natureza pronta**: árvores (carvalho, bétula, pinheiro, cerejeira) e planícies de 10×10, 15×15 e 20×20.
+- **Céus prontos**: céu, pôr do sol, amanhecer, noite, nublado, tempestade com raio, neve, aurora, embaixo d’água, Nether e End. Dá para escolher a posição e o tamanho do sol, a quantidade de nuvens, a chuva ou a neve, o brilho no horizonte e as próprias cores.
 - **Gizmo** com setas para mover (G) e anéis para girar (R). A câmera anda com WASD, Espaço e Shift, como no Minecraft.
 - **Efeitos de luz**: brilho, raios, holofote, reflexo de lente, luz lateral, brilhinhos e vinheta, e climas para a cena 3D (dia, pôr do sol, noite, Nether…).
 - **Texto** com estilos de thumb, imagens, contorno, brilho e sombra em qualquer camada.

@@ -532,14 +532,23 @@
     ceu: { name: 'Céu', stops: [[0, '#4f9ff2'], [0.65, '#a9dcff'], [1, '#d9f3ff']], sun: '#fff6a8', cloud: 'rgba(255,255,255,0.93)', cloud2: 'rgba(222,236,248,0.93)' },
     por: { name: 'Pôr do sol', stops: [[0, '#2d2a6e'], [0.45, '#d8577a'], [0.75, '#ff9a5a'], [1, '#ffd08a']], sun: '#ffd36b', sunY: 0.6, cloud: 'rgba(255,196,180,0.85)', cloud2: 'rgba(230,140,140,0.85)' },
     noite: { name: 'Noite', stops: [[0, '#060a24'], [1, '#26366f']], moon: true, stars: '#ffffff', cloud: 'rgba(120,130,175,0.45)', cloud2: 'rgba(90,100,150,0.45)' },
+    amanhecer: { name: 'Amanhecer', stops: [[0, '#5b7fc9'], [0.55, '#f3a6a0'], [1, '#ffe2b0']], sun: '#fff1b0', sunY: 0.55, cloud: 'rgba(255,225,225,0.9)', cloud2: 'rgba(240,180,190,0.9)' },
+    nublado: { name: 'Nublado', stops: [[0, '#7d8a9c'], [1, '#c9d2dc']], cloud: 'rgba(236,239,243,0.96)', cloud2: 'rgba(188,196,207,0.96)', cloudMul: 2.4, cloudBig: 1.5 },
+    tempestade: { name: 'Tempestade', stops: [[0, '#151a24'], [1, '#434c5c']], cloud: 'rgba(70,78,92,0.95)', cloud2: 'rgba(45,51,62,0.95)', cloudMul: 1.5, cloudBig: 1.4, rain: true, bolt: true },
+    neve: { name: 'Neve', stops: [[0, '#93abc8'], [1, '#eaf1f8']], cloud: 'rgba(245,248,252,0.95)', cloud2: 'rgba(210,220,232,0.95)', cloudMul: 1.6, snow: true },
+    aurora: { name: 'Aurora', stops: [[0, '#02061a'], [1, '#123048']], stars: '#ffffff', moon: true, aurora: true, cloud: 'rgba(110,130,170,0.35)', cloud2: 'rgba(80,100,140,0.35)', cloudMul: 0.5 },
+    agua: { name: 'Embaixo d’água', stops: [[0, '#2b86c8'], [0.5, '#145a96'], [1, '#062a52']], rays: true, bubbles: true },
     nether: { name: 'Inferno', stops: [[0, '#2a0606'], [1, '#8c2a10']], embers: true },
     end: { name: 'Fim', stops: [[0, '#07050f'], [1, '#2c1f45']], stars: '#d9b8ff' },
     cor: { name: 'Cor sólida' },
     grad: { name: 'Gradiente' },
     imagem: { name: 'Imagem' },
   };
-  function drawBackdrop(g, L) {
-    const w = W(), h = H(), st = BG[L.style] || BG.ceu, r = PX.rng(L.seed);
+  const SKY_DEF = { sunX: 0.18, sunSize: 1, cloudAmt: 10, cloudY: 0.42, cloudSize: 1, weather: 'auto', ownColors: false, sky1: '#4f9ff2', sky2: '#d9f3ff', glow: 0 };
+  const sky = (L, k) => (L[k] === undefined || L[k] === null) ? SKY_DEF[k] : L[k];
+  const isScenic = s => !!(BG[s] && BG[s].stops);
+  function drawBackdrop(g, L, w = W(), h = H()) {
+    const st = BG[L.style] || BG.ceu;
     if (L.style === 'cor') { g.fillStyle = L.c1; g.fillRect(0, 0, w, h); return; }
     if (L.style === 'grad') { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, L.c1); gr.addColorStop(1, L.c2); g.fillStyle = gr; g.fillRect(0, 0, w, h); return; }
     if (L.style === 'imagem') {
@@ -555,33 +564,66 @@
       if (L.dim > 0) { g.fillStyle = `rgba(0,0,0,${L.dim})`; g.fillRect(0, 0, w, h); }
       return;
     }
+    // cada efeito usa um sorteio próprio: mexer num controle não embaralha os outros
+    const rr = n => PX.rng((L.seed | 0) * 31 + n);
     const gr = g.createLinearGradient(0, 0, 0, h);
-    for (const [o, c] of st.stops) gr.addColorStop(o, c);
+    if (sky(L, 'ownColors')) { gr.addColorStop(0, sky(L, 'sky1')); gr.addColorStop(1, sky(L, 'sky2')); }
+    else for (const [o, c] of st.stops) gr.addColorStop(o, c);
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    const cell = Math.max(4, Math.round(h / 40));
-    if (st.stars) for (let i = 0; i < 160; i++) {
+    const cell = Math.max(2, Math.round(h / 40));
+    const px = v => Math.round(v / cell) * cell;
+    if (st.stars) { const r = rr(1); for (let i = 0; i < 160; i++) {
       g.globalAlpha = 0.3 + r() * 0.7; g.fillStyle = st.stars;
       const s = r() < 0.15 ? cell * 0.5 : cell * 0.25;
       g.fillRect(r() * w, r() * h * 0.85, s, s);
-    }
+    } }
     g.globalAlpha = 1;
+    if (st.aurora) {   // faixas onduladas em colunas de pixel
+      const r = rr(2), bands = [['#3dffa8', 0.22, 0], ['#58e0ff', 0.3, 2.1], ['#b26bff', 0.17, 4.2]];
+      for (const [col, y, ph] of bands) {
+        const f1 = 1.5 + r() * 2, f2 = 4 + r() * 3;
+        for (let x = 0; x < w; x += cell) {
+          const t = x / w, yy = h * (y + 0.06 * Math.sin(t * f1 * 6.28 + ph) + 0.02 * Math.sin(t * f2 * 6.28)), hh = h * (0.12 + 0.08 * Math.sin(t * 9 + ph));
+          const a = 0.25 + 0.25 * Math.sin(t * 13 + ph * 2) ** 2;
+          const gg = g.createLinearGradient(0, yy, 0, yy + hh);
+          gg.addColorStop(0, 'rgba(0,0,0,0)'); gg.addColorStop(0.6, col); gg.addColorStop(1, 'rgba(0,0,0,0)');
+          g.globalAlpha = a; g.fillStyle = gg; g.fillRect(x, px(yy), cell, hh);
+        }
+      }
+      g.globalAlpha = 1;
+    }
+    if (sky(L, 'glow') > 0) {   // brilho no horizonte
+      const gg = g.createLinearGradient(0, h * 0.35, 0, h);
+      gg.addColorStop(0, 'rgba(255,190,120,0)'); gg.addColorStop(1, `rgba(255,190,120,${sky(L, 'glow')})`);
+      g.fillStyle = gg; g.fillRect(0, 0, w, h);
+    }
+    if (st.rays) {   // raios de luz entrando na água
+      const r = rr(3);
+      for (let i = 0; i < 7; i++) {
+        const x = r() * w, bw = w * (0.03 + r() * 0.05), sk = w * (0.08 + r() * 0.1);
+        g.globalAlpha = 0.07 + r() * 0.08; g.fillStyle = '#d8f4ff';
+        g.beginPath(); g.moveTo(x, 0); g.lineTo(x + bw, 0); g.lineTo(x + bw * 2.5 + sk, h); g.lineTo(x + sk, h); g.fill();
+      }
+      g.globalAlpha = 1;
+    }
     if (L.sun && (st.sun || st.moon)) {
-      const s = h * 0.1, x = w * 0.18, y = h * (st.sunY || 0.14);
+      const s = h * 0.1 * sky(L, 'sunSize'), x = w * sky(L, 'sunX') - s / 2 + h * 0.05, y = h * ((L.sunY ?? st.sunY) || 0.14);
       g.fillStyle = st.moon ? 'rgba(220,225,255,0.18)' : 'rgba(255,250,200,0.35)';
       g.fillRect(x - s * 0.35, y - s * 0.35, s * 1.7, s * 1.7);
       g.fillStyle = st.moon ? '#e9ecf5' : st.sun; g.fillRect(x, y, s, s);
       if (st.moon) { g.fillStyle = '#c5c9d8'; g.fillRect(x + s * 0.2, y + s * 0.25, s * 0.2, s * 0.2); g.fillRect(x + s * 0.6, y + s * 0.55, s * 0.25, s * 0.2); }
     }
-    if (st.embers && L.clouds) for (let i = 0; i < 90; i++) {
+    if (st.embers && L.clouds) { const r = rr(4); for (let i = 0; i < 90; i++) {
       g.globalAlpha = 0.4 + r() * 0.6; g.fillStyle = r() > 0.5 ? '#ffb347' : '#ff6a2a';
       const s = cell * (0.25 + r() * 0.35); g.fillRect(r() * w, r() * h, s, s);
-    }
+    } }
     g.globalAlpha = 1;
     if (st.cloud && L.clouds) {
-      for (let i = 0; i < 10; i++) {
-        const cw = 8 + ((r() * 16) | 0), rows = 2 + (r() > 0.5 ? 1 : 0);
-        const x0 = Math.round((r() * (w + cw * cell)) / cell) * cell - cw * cell / 2;
-        const y0 = Math.round((r() * h * 0.42) / cell) * cell + cell;
+      const r = rr(5), n = Math.round(sky(L, 'cloudAmt') * (st.cloudMul || 1)), big = sky(L, 'cloudSize') * (st.cloudBig || 1);
+      for (let i = 0; i < n; i++) {
+        const cw = Math.round((8 + ((r() * 16) | 0)) * big), rows = Math.max(2, Math.round((2 + (r() > 0.5 ? 1 : 0)) * Math.sqrt(big)));
+        const x0 = px(r() * (w + cw * cell)) - cw * cell / 2;
+        const y0 = px(r() * h * sky(L, 'cloudY')) + cell;
         for (let row = 0; row < rows; row++) {
           const inL = row === 0 ? 1 + ((r() * 3) | 0) : 0, inR = row === 0 ? 1 + ((r() * 3) | 0) : 0;
           g.fillStyle = row === rows - 1 ? st.cloud2 : st.cloud;
@@ -589,6 +631,27 @@
         }
       }
     }
+    if (st.bolt && L.sun !== false) {   // raio da tempestade
+      const r = rr(6); let x = w * (0.84 + r() * 0.1), y = h * 0.1;
+      const fl = g.createRadialGradient(x, y, 0, x, y, h * 0.6);
+      fl.addColorStop(0, 'rgba(200,220,255,0.35)'); fl.addColorStop(1, 'rgba(200,220,255,0)');
+      g.fillStyle = fl; g.fillRect(0, 0, w, h);
+      const pts = [[x, y]];
+      while (y < h * 0.85) { y += h * (0.05 + r() * 0.06); x += (r() - 0.55) * w * 0.07; pts.push([x, y]); }
+      g.save(); g.lineJoin = 'miter'; g.strokeStyle = 'rgba(170,200,255,0.4)'; g.lineWidth = cell * 2.2;
+      g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.stroke();
+      g.strokeStyle = '#f4f8ff'; g.lineWidth = cell * 0.6; g.stroke(); g.restore();
+    }
+    const wt = sky(L, 'weather'), rain = wt === 'chuva' || (wt === 'auto' && st.rain), snow = wt === 'neve' || (wt === 'auto' && st.snow);
+    if (rain) { const r = rr(7); g.fillStyle = 'rgba(190,210,240,0.4)'; for (let i = 0; i < 260; i++) {
+      const x = r() * w, y = r() * h, l = cell * (0.8 + r() * 1.2); g.fillRect(px(x), px(y), Math.max(1, cell * 0.2), l);
+    } }
+    if (snow) { const r = rr(8); for (let i = 0; i < 220; i++) {
+      g.globalAlpha = 0.6 + r() * 0.4; g.fillStyle = '#ffffff'; const s = cell * (r() < 0.25 ? 0.5 : 0.3); g.fillRect(r() * w, r() * h, s, s);
+    } g.globalAlpha = 1; }
+    if (st.bubbles) { const r = rr(9); g.strokeStyle = 'rgba(210,240,255,0.6)'; g.lineWidth = Math.max(1, cell * 0.12); for (let i = 0; i < 40; i++) {
+      const s = cell * (0.3 + r() * 0.5); g.strokeRect(r() * w, h * (0.15 + r() * 0.85), s, s);
+    } }
   }
 
   // ---------------- Camadas 2D ----------------
@@ -1515,10 +1578,13 @@
         h('div', { class: 'note' }, 'Ajuste fino (cores, contraluz, direção do sol): clique no vazio do palco e abra Ajustes (I) → "Luz da cena 3D".'));
     } else if (tab === 'bg') {
       const b = S.layers.find(l => l.type === 'backdrop');
-      const grid = h('div', { class: 'btns' });
+      const grid = h('div', { class: 'sky-grid' });
       for (const [k, st] of Object.entries(BG)) {
         if (k === 'imagem') continue;
-        grid.append(h('button', { class: b && b.style === k ? 'on' : '', onclick: () => { const bd = getBackdrop(); bd.style = k; sel = bd.id; changed(true); refreshLeft(); } }, st.name));
+        const mini = PX.canvas(160, 90), mg = mini.getContext('2d');
+        drawBackdrop(mg, Object.assign(mkBackdrop(k), b ? { c1: b.c1, c2: b.c2 } : {}), 160, 90);
+        grid.append(h('button', { class: b && b.style === k ? 'on' : '', title: st.name, onclick: () => { const bd = getBackdrop(); bd.style = k; bd.sunY = null; bd.ownColors = false; sel = bd.id; changed(true); refreshLeft(); } },
+          mini, h('span', {}, st.name)));
       }
       p.append(h('h3', {}, 'Fundo'), grid,
         h('div', { class: 'btns' }, btn('Imagem de fundo…', async () => {
@@ -1735,17 +1801,30 @@
   }
   function backdropInspector(box, L) {
     const opts = Object.entries(BG).map(([k, v]) => [k, v.name]);
-    const s = L.style;
-    box.append(sec('Fundo', choose('Estilo', L, 'style', opts, () => { refreshInspector(); refreshLeft(); }),
+    const s = L.style, st = BG[s] || {};
+    for (const k in SKY_DEF) if (L[k] === undefined) L[k] = SKY_DEF[k];
+    if (L.sunY === undefined || L.sunY === null) L.sunY = st.sunY || 0.14;
+    const scenic = isScenic(s), hasSun = !!(st.sun || st.moon);
+    box.append(...[sec('Fundo', choose('Estilo', L, 'style', opts, () => { L.sunY = null; refreshInspector(); refreshLeft(); }),
       s === 'cor' ? color('Cor', L, 'c1') : null,
       s === 'grad' ? [color('Cor de cima', L, 'c1'), color('Cor de baixo', L, 'c2')] : null,
       s === 'imagem' ? [h('div', { class: 'btns' }, btn('Escolher imagem…', async () => {
         const f = await pickFile('image/*'); if (!f) return; L.img = addAsset(await readDataURL(f)); changed(true);
       })), slider('Desfoque', L, 'imgBlur', 0, 40, 1), slider('Escurecer', L, 'dim', 0, 0.9, 0.05)] : null,
-      ['ceu', 'por', 'noite', 'nether', 'end'].includes(s) ? [
-        check(s === 'nether' ? 'Faíscas' : 'Nuvens', L, 'clouds'), ['ceu', 'por', 'noite'].includes(s) ? check(s === 'noite' ? 'Lua' : 'Sol', L, 'sun') : null,
-        h('div', { class: 'btns' }, btn('Sortear de novo', () => { L.seed = (Math.random() * 1e6) | 0; changed(); }))] : null,
-      slider('Opacidade', L, 'opacity', 0, 1, 0.05)));
+      scenic ? [
+        (st.cloud || st.embers) ? check(st.embers ? 'Faíscas' : 'Nuvens', L, 'clouds', refreshInspector) : null,
+        hasSun ? check(st.moon ? 'Lua' : 'Sol', L, 'sun', refreshInspector) : st.bolt ? check('Raio', L, 'sun') : null,
+        h('div', { class: 'btns' }, btn('🎲 Sortear de novo', () => { L.seed = (Math.random() * 1e6) | 0; changed(); }))] : null,
+      slider('Opacidade', L, 'opacity', 0, 1, 0.05)),
+      scenic && hasSun && L.sun ? sec(st.moon ? 'Lua' : 'Sol',
+        slider('Posição', L, 'sunX', 0, 1, 0.01), slider('Altura', L, 'sunY', 0, 0.8, 0.01), slider('Tamanho', L, 'sunSize', 0.3, 3, 0.05)) : null,
+      scenic && st.cloud && L.clouds ? sec('Nuvens',
+        slider('Quantidade', L, 'cloudAmt', 0, 30, 1), slider('Tamanho', L, 'cloudSize', 0.4, 2.5, 0.05), slider('Até que altura', L, 'cloudY', 0.05, 0.9, 0.01)) : null,
+      scenic ? sec('Clima e cores',
+        choose('Clima', L, 'weather', [['auto', 'Do estilo'], ['limpo', 'Limpo'], ['chuva', 'Chuva'], ['neve', 'Neve']]),
+        slider('Brilho no horizonte', L, 'glow', 0, 0.8, 0.02),
+        check('Usar minhas cores', L, 'ownColors', refreshInspector),
+        L.ownColors ? [color('Cor de cima', L, 'sky1'), color('Cor de baixo', L, 'sky2')] : null) : null].filter(Boolean));
   }
   function docInspector(box) {
     box.append(h('h3', {}, 'Nada selecionado'),
@@ -1923,6 +2002,7 @@
   // Atalhos de teste pela URL: #sel=2&tab=items&build=1
   const qs = new URLSearchParams(location.hash.slice(1));
   markRails();
+  if (qs.get('sky')) { const bd = getBackdrop(); bd.style = qs.get('sky'); bd.sunY = null; sel = bd.id; changed(true); refreshAll(); }
   if (qs.get('tab')) setLeft(true, qs.get('tab'));
   if (qs.get('panel')) setRight(true, qs.get('panel'));
   if (qs.get('stack') && S.layers[1] && S.layers[1].type === 'structure') {
